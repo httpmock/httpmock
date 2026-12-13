@@ -25,6 +25,24 @@ fn success_method() {
 }
 
 #[test]
+fn success_method_query() {
+    let server = MockServer::start();
+    let m = server.mock(|when, then| {
+        when.method("QUERY");
+        then.status(200);
+    });
+
+    let method = reqwest::Method::from_bytes(b"QUERY").unwrap();
+    let response = reqwest::blocking::Client::new()
+        .request(method, server.base_url())
+        .send()
+        .unwrap();
+
+    m.assert();
+    assert_eq!(response.status(), 200);
+}
+
+#[test]
 fn failure_method() {
     expect_fails_with(
         || {

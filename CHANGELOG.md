@@ -4,6 +4,8 @@
 
 ### Changes
 
+- The `QUERY` HTTP method now supported in Mock request matchers
+
 - The `record` feature now reads and writes YAML with
   [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) instead of the deprecated
   `serde_yaml`, which raises the minimum supported Rust version to 1.89. Mock files and
