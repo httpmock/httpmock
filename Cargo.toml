@@ -141,7 +141,7 @@ http-body-util = "0.1"
 tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "net"] }
 colored = { version = "3", optional = true }
 clap = { version = "4", features = ["derive", "env"], optional = true }
-serde-saphyr = { version = "2", default-features = false, features = ["serialize", "deserialize"], optional = true }
+serde-saphyr = { version = "3", default-features = false, features = ["serialize", "deserialize"], optional = true }
 headers = { version = "0.4", optional = true }
 
 ### TLS / HTTPS / PROXY
