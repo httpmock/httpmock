@@ -35,7 +35,7 @@ ENV HTTPMOCK_PORT=5050
 # Container internal directory path that contains file bases mock specs (YAML-fies).
 # ENV HTTPMOCK_MOCK_FILES_DIR=/mocks
 
-# The existence of this environment variable (even if value is empty) is considered "true"/"disabled".
+# Disables the access log. Must be "true" or "false"; any other value, including an empty one, is rejected at startup.
 # ENV HTTPMOCK_DISABLE_ACCESS_LOG=true
 
 # Request history limit.

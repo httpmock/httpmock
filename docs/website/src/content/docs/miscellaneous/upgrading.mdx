@@ -8,10 +8,35 @@ to work through. Each item says what breaks, how you notice it and what to write
 changes per release is in the
 [changelog on GitHub](https://github.com/httpmock/httpmock/blob/master/CHANGELOG.md).
 
+## 0.9.1 from 0.9.0
+
+Nothing in the Rust API changed, so code that compiles against 0.9.0 still compiles. The items below are
+changes in requirements and runtime behaviour.
+
+1. The minimum supported Rust version is 1.89, up from 1.88. An older toolchain refuses to build the crate.
+2. TLS uses the aws-lc-rs crypto provider instead of `ring`, which is also the default of rustls, hyper-rustls
+   and reqwest. `httpmock` no longer installs a process-wide default provider and uses the one your application
+   installed when there is one. If your own code relies on rustls picking `ring` from its crate features,
+   install it as the default in your tests with `rustls::crypto::ring::default_provider().install_default()`.
+3. Mock files and recordings are read with another YAML parser, which is stricter in a few corners. A `~` where
+   text is expected, such as a header value, is an error instead of the string `~`. An unquoted value with a
+   leading zero in a `json_body` mapping, like `zip: 01234`, becomes a number, so quote it to keep it a string.
+   Empty YAML documents are skipped instead of failing.
+4. A [`Then::respond_with`](https://docs.rs/httpmock/latest/httpmock/struct.Then.html#method.respond_with)
+   closure runs before the mock's delay instead of after it. Tests that measure when the closure is called need
+   their timing expectations adjusted.
+5. A CA certificate or key passed to `https_ca_key_pair` or `https_ca_key_pair_files` that cannot be parsed
+   fails when the server is built, instead of panicking on the first HTTPS request.
+6. `cookie_prefix_not`, `cookie_suffix_not` and `form_urlencoded_tuple_prefix_not` compare names
+   case-sensitively, like every other cookie and form matcher. A mock that only matched because the name
+   differed in case no longer matches.
+7. The `remote-https` cargo feature is deprecated and will be removed in 0.10. It only enables `proxy` now, so
+   replace it with `proxy` in your feature list. The connection to a standalone server never used HTTPS.
+
 ## 0.9 from 0.8
 
 Most code needs no changes. The crate moved to the Rust 2024 edition; the minimum supported Rust version stays
-at 1.88.
+at 1.88 (1.89 since 0.9.1).
 
 1. The body helpers `is_blank`, `contains_str`, `contains_slice` and `contains_vec` on the request body were
    removed. Custom matchers that use them stop compiling. Go through
@@ -35,8 +60,9 @@ at 1.88.
    `http2` to your `httpmock` features. HTTPS is unaffected.
 5. The `experimental` and `tls-detect` cargo features were removed. Cargo refuses to build with a feature that
    does not exist, so remove them from your dependency's feature list. Neither enabled anything on its own.
-6. `server::matchers` and `server::state::MockServerState` are crate-private now. Code importing from either
-   module stops compiling and there is no replacement; configure matching through
+6. `server::matchers`, `server::state::MockServerState` and `server::state::HttpMockStateManager` are
+   crate-private now. Code importing any of them stops compiling and there is no replacement; configure
+   matching through
    [`When`](https://docs.rs/httpmock/latest/httpmock/struct.When.html) and the server through
    [`MockServer`](https://docs.rs/httpmock/latest/httpmock/struct.MockServer.html).
 7. The `config` field of
@@ -45,7 +71,13 @@ at 1.88.
    directly; use the builder methods instead.
 8. The Docker image runs on a slim Debian base without the Rust toolchain, `curl` or `wget`. Container
    healthchecks that call either of those break at deploy time and need another probe. The executable lives at
-   `/usr/local/bin/httpmock`; the old path `/usr/local/cargo/bin/httpmock` remains as a symlink.
+   `/usr/local/bin/httpmock`; the old path `/usr/local/cargo/bin/httpmock` remains as a symlink. The CA files
+   are no longer in the image either; take `certs/ca.pem` from the repository or use
+   [`server::DEFAULT_CA_CERTIFICATE`](https://docs.rs/httpmock/latest/httpmock/server/constant.DEFAULT_CA_CERTIFICATE.html).
+9. Optional dependencies no longer double as cargo features. `clap`, `colored`, `headers`, `hyper-rustls`,
+   `if-addrs`, `rcgen`, `rustls`, `rustls-pki-types`, `serde_yaml`, `tokio-rustls` and `tracing-subscriber` are
+   only enabled through the documented features, and Cargo refuses to build with one of these names in your
+   feature list. Replace it with the feature that needs the dependency, such as `https` or `standalone`.
 
 ## 0.8 from 0.7
 
