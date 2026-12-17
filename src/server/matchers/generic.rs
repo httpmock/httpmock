@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt::Display};
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
@@ -11,7 +11,10 @@ use crate::{
         },
         util::is_none_or_empty,
     },
-    server::matchers::{Matcher, comparators::ValueComparator},
+    server::matchers::{
+        Matcher,
+        comparators::{PrintableComparator, ValueComparator},
+    },
 };
 
 // ************************************************************************************************
@@ -23,79 +26,67 @@ pub(crate) type MultiValueExpectation<EK, EV> =
     for<'a> fn(&'a RequestRequirements) -> Option<Vec<(&'a EK, Option<&'a EV>)>>;
 pub(crate) type MultiValueRequest<RK, RV> = fn(&HttpMockRequest) -> Option<Vec<(RK, Option<RV>)>>;
 
-pub(crate) struct SingleValueMatcher<S, T, C>
-where
-    S: Display,
-    T: Display,
-    C: ValueComparator<S, T>,
-{
+pub(crate) struct SingleValueMatcher<C: ValueComparator> {
     pub entity_name: &'static str,
     pub matcher_method: &'static str,
     pub matching_strategy: MatchingStrategy,
-    pub expectation: SingleValueExpectation<S>,
-    pub request_value: fn(&HttpMockRequest) -> Option<T>,
+    pub expectation: SingleValueExpectation<C::Mock>,
+    pub request_value: fn(&HttpMockRequest) -> Option<C::Request>,
     pub comparator: C,
     pub diff_with: Option<Tokenizer>,
     pub weight: usize,
 }
 
-impl<S, T, C> SingleValueMatcher<S, T, C>
-where
-    S: Display,
-    T: Display,
-    C: ValueComparator<S, T>,
-{
-    fn find_unmatched<'a>(&self, req_value: &Option<T>, mock_values: &Option<Vec<&'a S>>) -> Vec<&'a S> {
-        let mock_values = match mock_values {
-            None => return Vec::new(),
-            Some(mv) => mv.to_vec(),
-        };
-
-        mock_values
-            .into_iter()
-            .filter(|e| !self.comparator.matches(&Some(e), &req_value.as_ref()))
-            .collect()
+impl<C: ValueComparator> SingleValueMatcher<C> {
+    fn find_unmatched<'a>(
+        &self,
+        req_value: Option<&C::Request>,
+        mock_values: Option<&[&'a C::Mock]>,
+    ) -> Vec<&'a C::Mock> {
+        mock_values.map_or_else(Vec::new, |mock_values| {
+            mock_values
+                .iter()
+                .copied()
+                .filter(|e| !self.comparator.matches(Some(e), req_value))
+                .collect()
+        })
     }
 }
 
-impl<S, T, C> Matcher for SingleValueMatcher<S, T, C>
-where
-    S: Display,
-    T: Display,
-    C: ValueComparator<S, T>,
-{
+impl<C: PrintableComparator> Matcher for SingleValueMatcher<C> {
     fn matches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> bool {
         let mock_value = (self.expectation)(mock);
-        if is_none_or_empty(&mock_value) {
+        if is_none_or_empty(mock_value.as_deref()) {
             return true;
         }
 
         let req_value = (self.request_value)(req);
-        self.find_unmatched(&req_value, &mock_value).is_empty()
+        self.find_unmatched(req_value.as_ref(), mock_value.as_deref())
+            .is_empty()
     }
 
     fn distance(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> usize {
         let mock_values = (self.expectation)(mock);
-        if is_none_or_empty(&mock_values) {
+        if is_none_or_empty(mock_values.as_deref()) {
             return 0;
         }
 
         let req_value = (self.request_value)(req);
-        self.find_unmatched(&req_value, &mock_values)
+        self.find_unmatched(req_value.as_ref(), mock_values.as_deref())
             .into_iter()
-            .map(|s| self.comparator.distance(&Some(s), &req_value.as_ref()))
+            .map(|s| self.comparator.distance(Some(s), req_value.as_ref()))
             .map(|d| d * self.weight)
             .sum()
     }
 
     fn mismatches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> Vec<Mismatch> {
         let mock_value = (self.expectation)(mock);
-        if is_none_or_empty(&mock_value) {
+        if is_none_or_empty(mock_value.as_deref()) {
             return Vec::new();
         }
 
         let req_value = (self.request_value)(req);
-        self.find_unmatched(&req_value, &mock_value)
+        self.find_unmatched(req_value.as_ref(), mock_value.as_deref())
             .into_iter()
             .map(|mock_value| {
                 let mock_value = mock_value.to_string();
@@ -104,8 +95,8 @@ where
                     matcher_method: self.matcher_method.to_string(),
                     comparison: Some(SingleValueComparison {
                         operator: self.comparator.name().to_string(),
-                        expected: mock_value.to_owned(),
-                        actual: req_value.to_owned(),
+                        expected: mock_value.clone(),
+                        actual: req_value.clone(),
                     }),
                     key_value_comparison: None,
                     function_comparison: None,
@@ -149,46 +140,30 @@ pub enum MatchingStrategy {
 // ************************************************************************************************
 // MultiValueMatcher
 // ************************************************************************************************
-pub(crate) struct MultiValueMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+pub(crate) struct MultiValueMatcher<KC: ValueComparator, VC: ValueComparator> {
     pub entity_name: &'static str,
     pub matcher_method: &'static str,
     pub rule: KeyValueRule,
-    pub expectation: MultiValueExpectation<EK, EV>,
-    pub request_value: MultiValueRequest<RK, RV>,
+    pub expectation: MultiValueExpectation<KC::Mock, VC::Mock>,
+    pub request_value: MultiValueRequest<KC::Request, VC::Request>,
     pub key_comparator: KC,
     pub value_comparator: VC,
     pub weight: usize,
 }
 
-impl<EK, EV, RK, RV, KC, VC> MultiValueMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+impl<KC: PrintableComparator, VC: PrintableComparator> MultiValueMatcher<KC, VC> {
     fn find_unmatched<'a>(
         &self,
-        req_values: &[(RK, Option<RV>)],
-        mock_values: &'a Vec<(&'a EK, Option<&'a EV>)>,
-    ) -> Vec<&'a (&'a EK, Option<&'a EV>)> {
+        req_values: &[(KC::Request, Option<VC::Request>)],
+        mock_values: &'a Vec<(&'a KC::Mock, Option<&'a VC::Mock>)>,
+    ) -> Vec<&'a (&'a KC::Mock, Option<&'a VC::Mock>)> {
         mock_values
             .iter()
             .filter(|(ek, ev)| {
-                let key_matches = |rk: &RK| self.key_comparator.matches(&Some(ek), &Some(rk));
-                let value_matches = |rv: &Option<RV>| match (ev, rv) {
+                let key_matches = |rk: &KC::Request| self.key_comparator.matches(Some(ek), Some(rk));
+                let value_matches = |rv: &Option<VC::Request>| match (ev, rv) {
                     (Some(_), None) => false, // Mock required a value but none was present
-                    (Some(ev), Some(rv)) => self.value_comparator.matches(&Some(ev), &Some(rv)),
+                    (Some(ev), Some(rv)) => self.value_comparator.matches(Some(ev), Some(rv)),
                     _ => true,
                 };
 
@@ -209,10 +184,10 @@ where
 
     fn find_best_match<'a>(
         &self,
-        sk: &EK,
-        sv: &Option<&EV>,
-        req_values: &'a [(RK, Option<RV>)],
-    ) -> Option<(&'a RK, &'a Option<RV>)> {
+        sk: &KC::Mock,
+        sv: Option<&VC::Mock>,
+        req_values: &'a [(KC::Request, Option<VC::Request>)],
+    ) -> Option<(&'a KC::Request, &'a Option<VC::Request>)> {
         if req_values.is_empty() {
             return None;
         }
@@ -224,8 +199,8 @@ where
         req_values
             .iter()
             .map(|(tk, tv)| {
-                let key_distance = self.key_comparator.distance(&Some(sk), &Some(tk));
-                let value_distance = self.value_comparator.distance(sv, &tv.as_ref());
+                let key_distance = self.key_comparator.distance(Some(sk), Some(tk));
+                let value_distance = self.value_comparator.distance(sv, tv.as_ref());
                 (tk, tv, key_distance + value_distance)
             })
             .min_by(|(_, _, d1), (_, _, d2)| d1.cmp(d2))
@@ -233,15 +208,7 @@ where
     }
 }
 
-impl<EK, EV, RK, RV, KC, VC> Matcher for MultiValueMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+impl<KC: PrintableComparator, VC: PrintableComparator> Matcher for MultiValueMatcher<KC, VC> {
     fn matches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> bool {
         let mock_values = (self.expectation)(mock).unwrap_or_default();
         if mock_values.is_empty() {
@@ -261,11 +228,10 @@ where
         let req_values = (self.request_value)(req).unwrap_or_default();
         self.find_unmatched(&req_values, &mock_values)
             .iter()
-            .map(|(k, v)| match self.find_best_match(k, v, &req_values) {
-                None => self.key_comparator.distance(&Some(k), &None) + self.value_comparator.distance(v, &None),
+            .map(|(k, v)| match self.find_best_match(k, *v, &req_values) {
+                None => self.key_comparator.distance(Some(k), None) + self.value_comparator.distance(*v, None),
                 Some((bmk, bmv)) => {
-                    self.key_comparator.distance(&Some(k), &Some(bmk))
-                        + self.value_comparator.distance(v, &bmv.as_ref())
+                    self.key_comparator.distance(Some(k), Some(bmk)) + self.value_comparator.distance(*v, bmv.as_ref())
                 }
             })
             .map(|d| d * self.weight)
@@ -274,7 +240,7 @@ where
 
     fn mismatches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> Vec<Mismatch> {
         let mock_values = (self.expectation)(mock);
-        if is_none_or_empty(&mock_values) {
+        if is_none_or_empty(mock_values.as_deref()) {
             return Vec::new();
         }
 
@@ -283,7 +249,7 @@ where
         self.find_unmatched(&req_values, &mock_values)
             .iter() // Use iter to avoid ownership issues and unnecessary data moving.
             .map(|(k, v)| {
-                let best_match = self.find_best_match(k, v, &req_values);
+                let best_match = self.find_best_match(k, *v, &req_values);
                 Mismatch {
                     entity: self.entity_name.to_string(),
                     matcher_method: self.matcher_method.to_string(),
@@ -323,53 +289,40 @@ where
 // MultiValueCountMatcher
 // ************************************************************************************************
 pub(crate) type MultiValueCountExpectation<EK, EV> =
-    for<'a> fn(&'a RequestRequirements) -> Option<Vec<(Option<&'a EK>, Option<&'a EV>, usize)>>;
+    for<'a> fn(&'a RequestRequirements) -> Option<Vec<ExpectedCount<'a, EK, EV>>>;
 
-pub(crate) struct MultiValueCountMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+/// The key and value to count, either of which may be left open, and how many pairs should match.
+type ExpectedCount<'a, EK, EV> = (Option<&'a EK>, Option<&'a EV>, usize);
+
+pub(crate) struct MultiValueCountMatcher<KC: ValueComparator, VC: ValueComparator> {
     pub entity_name: &'static str,
     pub matcher_method: &'static str,
-    pub expectation: MultiValueCountExpectation<EK, EV>,
-    pub request_value: MultiValueRequest<RK, RV>,
+    pub expectation: MultiValueCountExpectation<KC::Mock, VC::Mock>,
+    pub request_value: MultiValueRequest<KC::Request, VC::Request>,
     pub key_comparator: KC,
     pub value_comparator: VC,
     pub weight: usize,
 }
 
-impl<EK, EV, RK, RV, KC, VC> MultiValueCountMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+impl<KC: ValueComparator, VC: ValueComparator> MultiValueCountMatcher<KC, VC> {
     fn find_unmatched<'a>(
         &self,
-        req_values: &[(RK, Option<RV>)],
-        mock_values: &'a [(Option<&'a EK>, Option<&'a EV>, usize)],
-    ) -> Vec<&'a (Option<&'a EK>, Option<&'a EV>, usize)> {
+        req_values: &[(KC::Request, Option<VC::Request>)],
+        mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
+    ) -> Vec<&'a ExpectedCount<'a, KC::Mock, VC::Mock>> {
         let matched_idx = self.find_matched_indices(req_values, mock_values);
         self.filter_unmatched_indices(mock_values, &matched_idx)
     }
 
     fn find_matched_indices<'a>(
         &self,
-        req_values: &[(RK, Option<RV>)],
-        mock_values: &'a [(Option<&'a EK>, Option<&'a EV>, usize)],
+        req_values: &[(KC::Request, Option<VC::Request>)],
+        mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
     ) -> HashSet<usize> {
         let mut matched_idx = HashSet::new();
 
         for (idx, (ek, ev, count)) in mock_values.iter().enumerate() {
-            let matches = self.count_matching_req_values(req_values, ek, ev);
+            let matches = self.count_matching_req_values(req_values, *ek, *ev);
             if matches == *count {
                 matched_idx.insert(idx);
             }
@@ -378,17 +331,22 @@ where
         matched_idx
     }
 
-    fn count_matching_req_values(&self, req_values: &[(RK, Option<RV>)], ek: &Option<&EK>, ev: &Option<&EV>) -> usize {
+    fn count_matching_req_values(
+        &self,
+        req_values: &[(KC::Request, Option<VC::Request>)],
+        ek: Option<&KC::Mock>,
+        ev: Option<&VC::Mock>,
+    ) -> usize {
         req_values
             .iter()
             .filter(|(rk, rv)| {
                 let key_matches = match ek {
-                    Some(ek) => self.key_comparator.matches(&Some(ek), &Some(rk)),
+                    Some(ek) => self.key_comparator.matches(Some(ek), Some(rk)),
                     None => true, // No expectation => true
                 };
 
                 let value_matches = match (ev, rv) {
-                    (Some(ev), Some(rv)) => self.value_comparator.matches(&Some(ev), &Some(rv)),
+                    (Some(ev), Some(rv)) => self.value_comparator.matches(Some(ev), Some(rv)),
                     (Some(_), None) => false, // Expectation but no request value => false
                     (None, _) => true,        // No expectation => true
                 };
@@ -400,9 +358,9 @@ where
 
     fn filter_unmatched_indices<'a>(
         &self,
-        mock_values: &'a [(Option<&'a EK>, Option<&'a EV>, usize)],
+        mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
         matched_idx: &HashSet<usize>,
-    ) -> Vec<&'a (Option<&'a EK>, Option<&'a EV>, usize)> {
+    ) -> Vec<&'a ExpectedCount<'a, KC::Mock, VC::Mock>> {
         mock_values
             .iter()
             .enumerate()
@@ -412,15 +370,7 @@ where
     }
 }
 
-impl<EK, EV, RK, RV, KC, VC> Matcher for MultiValueCountMatcher<EK, EV, RK, RV, KC, VC>
-where
-    EK: Display,
-    EV: Display,
-    RK: Display,
-    RV: Display,
-    KC: ValueComparator<EK, RK>,
-    VC: ValueComparator<EV, RV>,
-{
+impl<KC: PrintableComparator, VC: PrintableComparator> Matcher for MultiValueCountMatcher<KC, VC> {
     fn matches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> bool {
         let mock_values = (self.expectation)(mock).unwrap_or_default();
         if mock_values.is_empty() {
@@ -441,7 +391,7 @@ where
         self.find_unmatched(&req_values, &mock_values)
             .iter()
             .map(|(k, v, c)| {
-                let num_matching = self.count_matching_req_values(&req_values, k, v);
+                let num_matching = self.count_matching_req_values(&req_values, *k, *v);
                 num_matching.abs_diff(*c)
             })
             .map(|d| d * self.weight)
@@ -458,7 +408,7 @@ where
         self.find_unmatched(&req_values, &mock_values)
             .iter() // Use iter to avoid ownership issues and unnecessary data moving.
             .map(|(k, v, expected_count)| {
-                let actual_count = self.count_matching_req_values(&req_values, k, v);
+                let actual_count = self.count_matching_req_values(&req_values, *k, *v);
                 Mismatch {
                     entity: self.entity_name.to_string(),
                     matcher_method: self.matcher_method.to_string(),
@@ -497,71 +447,61 @@ where
 // ************************************************************************************************
 // FunctionValueMatcher
 // ************************************************************************************************
-pub(crate) struct FunctionValueMatcher<S, T, C> {
+pub(crate) struct FunctionValueMatcher<C: ValueComparator> {
     pub entity_name: &'static str,
     pub matcher_function: &'static str,
-    pub expectation: SingleValueExpectation<S>,
-    pub request_value: for<'a> fn(&'a HttpMockRequest) -> Option<&'a T>,
+    pub expectation: SingleValueExpectation<C::Mock>,
+    pub request_value: for<'a> fn(&'a HttpMockRequest) -> Option<&'a C::Request>,
     pub comparator: C,
     pub weight: usize,
 }
 
-impl<S, T, C> FunctionValueMatcher<S, T, C>
-where
-    C: ValueComparator<S, T>,
-{
-    fn get_unmatched(&self, req_value: &Option<&T>, mock_values: &Option<Vec<&S>>) -> Vec<usize> {
-        let mock_values = match mock_values {
-            None => return Vec::new(),
-            Some(mv) => mv.to_vec(),
+impl<C: ValueComparator> FunctionValueMatcher<C> {
+    fn get_unmatched(&self, req_value: Option<&C::Request>, mock_values: Option<&[&C::Mock]>) -> Vec<usize> {
+        let Some(mock_values) = mock_values else {
+            return Vec::new();
         };
-        let req_value = match req_value {
-            None => {
-                return mock_values.into_iter().enumerate().map(|(idx, _)| idx).collect();
-            }
-            Some(rv) => rv,
+        let Some(req_value) = req_value else {
+            return (0..mock_values.len()).collect();
         };
         mock_values
-            .into_iter()
+            .iter()
             .enumerate()
-            .filter(|(_idx, e)| !self.comparator.matches(&Some(e), &Some(req_value)))
+            .filter(|(_idx, e)| !self.comparator.matches(Some(e), Some(req_value)))
             .map(|(idx, _e)| idx)
             .collect()
     }
 }
 
-impl<S, T, C> Matcher for FunctionValueMatcher<S, T, C>
-where
-    C: ValueComparator<S, T>,
-{
+impl<C: ValueComparator> Matcher for FunctionValueMatcher<C> {
     fn matches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> bool {
         let mock_values = (self.expectation)(mock);
-        if is_none_or_empty(&mock_values) {
+        if is_none_or_empty(mock_values.as_deref()) {
             return true;
         }
 
         let req_value = (self.request_value)(req);
-        self.get_unmatched(&req_value, &mock_values).is_empty()
+        self.get_unmatched(req_value, mock_values.as_deref()).is_empty()
     }
 
     fn distance(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> usize {
         let mock_values = (self.expectation)(mock);
-        if is_none_or_empty(&mock_values) {
+        if is_none_or_empty(mock_values.as_deref()) {
             return 0;
         }
 
         let req_value = (self.request_value)(req);
-        self.get_unmatched(&req_value, &mock_values).len() * self.weight
+        self.get_unmatched(req_value, mock_values.as_deref()).len() * self.weight
     }
 
     fn mismatches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> Vec<Mismatch> {
         let mock_values = (self.expectation)(mock);
-        if is_none_or_empty(&mock_values) {
+        if is_none_or_empty(mock_values.as_deref()) {
             return Vec::new();
         }
 
         let req_value = (self.request_value)(req);
-        self.get_unmatched(&req_value, &mock_values)
+        self.get_unmatched(req_value, mock_values.as_deref())
             .into_iter()
             .map(|idx| Mismatch {
                 entity: self.entity_name.to_string(),

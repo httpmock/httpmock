@@ -452,12 +452,12 @@ pub mod expectations {
     }
 
     #[inline]
-    pub fn json_body_includes(mock: &RequestRequirements) -> Option<Vec<&serde_json::Value>> {
+    pub fn json_body_includes(mock: &RequestRequirements) -> Option<Vec<&Value>> {
         mock.json_body_includes.as_ref().map(|b| b.iter().collect())
     }
 
     #[inline]
-    pub fn json_body_excludes(mock: &RequestRequirements) -> Option<Vec<&serde_json::Value>> {
+    pub fn json_body_excludes(mock: &RequestRequirements) -> Option<Vec<&Value>> {
         mock.json_body_excludes.as_ref().map(|b| b.iter().collect())
     }
 
@@ -554,6 +554,10 @@ pub mod expectations {
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the matcher table stores every reader as the same fn pointer type, and some return None"
+)]
 pub mod request_value {
     use crate::{common::util::HttpMockBytes, prelude::HttpMockRequest};
 
@@ -605,13 +609,7 @@ pub mod request_value {
     #[cfg(feature = "cookies")]
     #[inline]
     pub fn cookies(req: &HttpMockRequest) -> Option<Vec<(String, Option<String>)>> {
-        Some(
-            req.cookies()
-                .expect("cannot parse cookies")
-                .iter()
-                .map(|(k, v)| (k.into(), Some(v.into())))
-                .collect(),
-        )
+        Some(req.cookies().iter().map(|(k, v)| (k.into(), Some(v.into()))).collect())
     }
 
     #[inline]

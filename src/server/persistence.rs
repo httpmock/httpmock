@@ -37,30 +37,30 @@ pub enum Error {
     DataConversion(#[from] data::Error),
 }
 
-pub fn read_static_mock_definitions(path_opt: PathBuf, state: &state::HttpMockStateManager) -> Result<(), Error> {
-    for def in read_static_mocks(path_opt)? {
+pub fn read_static_mock_definitions(path: &Path, state: &state::HttpMockStateManager) -> Result<(), Error> {
+    for def in read_static_mocks(path)? {
         state.add_static_mock(def)?;
     }
 
     Ok(())
 }
 
-fn read_static_mocks(path: PathBuf) -> Result<Vec<MockDefinition>, Error> {
+fn read_static_mocks(path: &Path) -> Result<Vec<MockDefinition>, Error> {
     let mut definitions = Vec::new();
 
-    let mock_directory = canonicalize(&path).map_err(|source| Error::DirectoryRead {
-        path: path.clone(),
+    let mock_directory = canonicalize(path).map_err(|source| Error::DirectoryRead {
+        path: path.to_path_buf(),
         source,
     })?;
 
     let paths = read_dir(&mock_directory).map_err(|source| Error::DirectoryRead {
-        path: path.clone(),
+        path: path.to_path_buf(),
         source,
     })?;
     for file_path in paths {
         let file_path = file_path
             .map_err(|source| Error::DirectoryRead {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 source,
             })?
             .path();
@@ -177,7 +177,7 @@ mod tests {
 
     impl Drop for TestDirectory {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -237,9 +237,8 @@ then:
         let directory = TestDirectory::new();
         fs::write(directory.path().join("mock.yaml"), mock_yaml("up_to_n_times: 0")).unwrap();
 
-        let error =
-            read_static_mock_definitions(directory.path().to_path_buf(), &state::HttpMockStateManager::default())
-                .expect_err("expected loading the mock to fail");
+        let error = read_static_mock_definitions(directory.path(), &state::HttpMockStateManager::default())
+            .expect_err("expected loading the mock to fail");
         assert!(error.to_string().contains("up_to_n_times must be greater than 0"));
     }
 
@@ -250,9 +249,8 @@ then:
             .pop()
             .unwrap();
 
-        let error = match TryInto::<MockDefinition>::try_into(definition) {
-            Ok(_) => panic!("expected the conversion to fail"),
-            Err(error) => error,
+        let Err(error) = TryInto::<MockDefinition>::try_into(definition) else {
+            panic!("expected the conversion to fail")
         };
         assert!(error.to_string().contains("static mock directory"));
     }
@@ -269,8 +267,8 @@ then:
         .unwrap();
 
         let state = state::HttpMockStateManager::default();
-        read_static_mock_definitions(directory.path().to_path_buf(), &state).unwrap();
-        let body = state.read_mock(0).unwrap().unwrap().definition.response.body.unwrap();
+        read_static_mock_definitions(directory.path(), &state).unwrap();
+        let body = state.read_mock(0).unwrap().definition.response.body.unwrap();
         assert_eq!(body.as_ref(), b"{}");
     }
 
@@ -285,19 +283,19 @@ then:
         fs::write(&yaml_file, mock_yaml("body_from_file: payload.bin")).unwrap();
 
         let state = state::HttpMockStateManager::default();
-        read_static_mock_definitions(mocks.clone(), &state).unwrap();
-        let body = state.read_mock(0).unwrap().unwrap().definition.response.body.unwrap();
+        read_static_mock_definitions(&mocks, &state).unwrap();
+        let body = state.read_mock(0).unwrap().definition.response.body.unwrap();
         assert_eq!(body.as_ref(), payload);
 
         fs::write(directory.path().join("outside.bin"), b"secret").unwrap();
         fs::write(&yaml_file, mock_yaml("body_from_file: ../outside.bin")).unwrap();
-        assert!(read_static_mock_definitions(mocks.clone(), &state::HttpMockStateManager::default()).is_err());
+        assert!(read_static_mock_definitions(&mocks, &state::HttpMockStateManager::default()).is_err());
 
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(directory.path().join("outside.bin"), mocks.join("outside-link.bin")).unwrap();
             fs::write(&yaml_file, mock_yaml("body_from_file: outside-link.bin")).unwrap();
-            assert!(read_static_mock_definitions(mocks, &state::HttpMockStateManager::default()).is_err());
+            assert!(read_static_mock_definitions(&mocks, &state::HttpMockStateManager::default()).is_err());
         }
     }
 }
