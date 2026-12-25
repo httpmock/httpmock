@@ -15,5 +15,11 @@
     "astro": "^7.5.2",
     "sharp": "^0.35.5",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.0.0"
+    }
   }
 }
