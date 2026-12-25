@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- The `QUERY` HTTP method now supported in Mock request matchers
+
 ## Version 0.9.1
 
 ### Changes
