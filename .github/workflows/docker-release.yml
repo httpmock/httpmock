@@ -12,7 +12,7 @@ on:
       push:
         description: 'push'
         required: false
-        default: 'false'
+        default: 'true'
 
 name: Docker Release
 

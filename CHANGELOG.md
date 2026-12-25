@@ -6,6 +6,15 @@
 
 - The `QUERY` HTTP method now supported in Mock request matchers
 
+## Version 0.9.1
+
+### Changes
+
+- The `remote-https` feature is deprecated and will be removed in 0.10. It now just enables
+  `proxy`, which brings the HTTPS client for upstream requests itself. The client for remote mock
+  servers never used HTTPS, so nothing changes there. The `https` feature no longer pulls in
+  hyper-rustls, which only the client needs.
+
 - The `record` feature now reads and writes YAML with
   [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) instead of the deprecated
   `serde_yaml`, which raises the minimum supported Rust version to 1.89. Mock files and
@@ -42,6 +51,25 @@
 - `cookie_prefix_not`, `cookie_suffix_not` and `form_urlencoded_tuple_prefix_not` compared names
   case-insensitively, unlike every other cookie and form matcher, so a cookie or form field whose
   name only differed in case could make the mock fail.
+
+- `header_matches` lowercased the header name pattern before compiling it, which turned escapes
+  like `\D` into `\d`. The pattern is now used as written and still ignores case.
+
+- `HttpMockRequest::host()` and `port()` read IPv6 `Host` headers like `[::1]:5050` correctly.
+  The host keeps its brackets.
+
+- Converting an `http::Request` that didn't come from the mock server into an `HttpMockRequest`
+  no longer panics. The scheme is taken from the URI, or is `http` when the URI has none.
+
+- Subfolders of the static mock directory are skipped instead of keeping the server from starting,
+  so files used by `body_from_file` can live in one.
+
+- `httpmock --version` prints the crate version instead of `0.6`.
+
+- Requests without a `Host` header are answered with 400 instead of 500.
+
+- A host name no certificate can be generated for now ends the TLS handshake with an error
+  instead of a panic in the server.
 
 ## Version 0.9.0
 
