@@ -1,10 +1,21 @@
-use std::{future::pending, io, net::SocketAddr, pin::Pin, sync::Arc, time::Instant};
+use std::{
+    future::pending,
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, ready},
+    time::Instant,
+};
 
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
 use hyper::{
     Method, Response,
-    body::{Bytes, Incoming},
+    body::{Body, Bytes, Frame, Incoming, SizeHint},
     service::service_fn,
 };
 use hyper_util::rt::tokio::TokioIo;
@@ -28,7 +39,7 @@ use crate::common::util::crypto_provider;
 use crate::{
     common::runtime,
     server::{
-        handler::{self, Action, Finished, Reply},
+        handler::{self, Action, Finished, Reply, StallBodyAfter},
         transport::Error::{BufferError, LocalSocketAddrError, PublishSocketAddrError, SocketBindError},
     },
 };
@@ -390,12 +401,26 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     Box::pin(async move {
+        let stalled = Arc::new(AtomicBool::new(false));
+        let stream = DisconnectAwareIo {
+            inner: stream,
+            stalled: stalled.clone(),
+        };
         let service = service_fn(|mut req| {
             // We pass authority None here since we don't know it for non-CONNECT requests
             // yet. We only know it when the full request has been buffered in `service()`.
             // Here, we only the scheme is known from the connection type.
             req.extensions_mut().insert(RequestMetadata::new(scheme));
-            server.clone().service(req)
+            let http1 = req.version() != http::Version::HTTP_2;
+            let response = server.clone().service(req);
+            let stalled = stalled.clone();
+            async move {
+                let response = response.await?;
+                if http1 && response.extensions().get::<StallBodyAfter>().is_some() {
+                    stalled.store(true, Ordering::Relaxed);
+                }
+                Ok::<_, Error>(response)
+            }
         });
 
         #[cfg(feature = "http2")]
@@ -430,6 +455,64 @@ where
     })
 }
 
+// Hyper stops checking for EOF while it has a pipelined HTTP/1 request buffered.
+// Once a response stalls, no later request on that connection can be served. Keep
+// watching for disconnect after flushing the prefix, even if Hyper stops reading.
+struct DisconnectAwareIo<S> {
+    inner: S,
+    stalled: Arc<AtomicBool>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for DisconnectAwareIo<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for DisconnectAwareIo<S> {
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        ready!(Pin::new(&mut self.inner).poll_flush(cx))?;
+        if !self.stalled.load(Ordering::Relaxed) {
+            return Poll::Ready(Ok(()));
+        }
+
+        let mut buf = [0; 1024];
+        let mut read = tokio::io::ReadBuf::new(&mut buf);
+        if let Poll::Ready(result) = Pin::new(&mut self.inner).poll_read(cx, &mut read) {
+            result?;
+            if read.filled().is_empty() {
+                return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()));
+            }
+            cx.waker().wake_by_ref();
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
 async fn buffer_request(req: Request<Incoming>) -> Result<Request<Bytes>, hyper::Error> {
     let (parts, body) = req.into_parts();
     let body = body.collect().await?.to_bytes();
@@ -453,8 +536,43 @@ fn error_response(
 }
 
 fn to_service_response(response: Response<Bytes>) -> Response<BoxBody<Bytes, hyper::Error>> {
-    let (parts, body) = response.into_parts();
-    Response::from_parts(parts, full(body))
+    let (parts, mut body) = response.into_parts();
+    let body = if let Some(&StallBodyAfter(limit)) = parts.extensions.get() {
+        let remaining = body.len() as u64;
+        body.truncate(limit);
+        StalledBody {
+            prefix: body,
+            remaining,
+        }
+        .boxed()
+    } else {
+        full(body)
+    };
+    Response::from_parts(parts, body)
+}
+
+struct StalledBody {
+    prefix: Bytes,
+    remaining: u64,
+}
+
+impl Body for StalledBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if self.prefix.is_empty() {
+            // No more data will become ready. Hyper still watches for client cancellation.
+            return Poll::Pending;
+        }
+        let prefix = std::mem::take(&mut self.prefix);
+        self.remaining -= prefix.len() as u64;
+        Poll::Ready(Some(Ok(Frame::data(prefix))))
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.remaining)
+    }
 }
 
 #[cfg(feature = "http2")]
@@ -497,17 +615,61 @@ fn to_absolute_form_uri(req: &mut Request<Bytes>) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(test, feature = "https"))]
+#[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
 
+    #[cfg(feature = "https")]
+    use tokio::net::{TcpListener, TcpStream};
     use tokio::{
-        net::{TcpListener, TcpStream},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, duplex},
         time::timeout,
     };
 
-    use crate::server::builder::HttpMockServerBuilder;
+    use crate::{
+        common::data::{MockDefinition, MockServerHttpResponse, RequestRequirements},
+        server::{builder::HttpMockServerBuilder, state::HttpMockStateManager},
+    };
 
+    #[tokio::test]
+    async fn stall_body_after_releases_pipelined_http1_connection_on_disconnect() {
+        let state = Arc::new(HttpMockStateManager::default());
+        state
+            .add_mock(MockDefinition {
+                request: RequestRequirements::default(),
+                response: MockServerHttpResponse {
+                    body: Some("abc".into()),
+                    ..Default::default()
+                },
+                up_to_n_times: None,
+                stall_body_after: Some(1),
+            })
+            .unwrap();
+        let server = HttpMockServerBuilder::new().build_with_state(state).unwrap();
+        let (mut client, stream) = duplex(1024);
+        // Queue both requests before polling Hyper so it buffers the second request.
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\nGET /next HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let driver = tokio::spawn(super::serve_connection(Arc::new(server), stream, "http"));
+        timeout(Duration::from_secs(5), async {
+            let mut client = BufReader::new(client);
+            let mut line = String::new();
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(client.read_line(&mut line).await.unwrap(), 0);
+            }
+            assert_eq!(client.read_u8().await.unwrap(), b'a');
+            drop(client);
+            // A disconnect mid-response can surface as an incomplete message.
+            let _result = driver.await.unwrap();
+        })
+        .await
+        .expect("connection task outlived the disconnected client");
+    }
+
+    #[cfg(feature = "https")]
     #[tokio::test]
     async fn connection_reset_before_any_data_is_not_an_error() {
         let server = Arc::new(HttpMockServerBuilder::new().build().unwrap());

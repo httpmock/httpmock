@@ -22,9 +22,12 @@ use std::{
     time::Duration,
 };
 
-use http::StatusCode;
 #[cfg(feature = "proxy")]
 use http::{HeaderValue, Uri, uri::Scheme};
+use http::{
+    StatusCode,
+    header::{CONTENT_LENGTH, TRANSFER_ENCODING},
+};
 use hyper::{Method, Request, Response, body::Bytes};
 use path_tree::{Path, PathTree};
 use serde::{Serialize, de::DeserializeOwned};
@@ -126,6 +129,10 @@ impl Finished {
         self.0
     }
 }
+
+/// Response extension shared by the recorder and the transport, never sent as a header.
+#[derive(Clone, Copy)]
+pub(crate) struct StallBodyAfter(pub(crate) usize);
 
 /// How a served request is answered.
 pub(crate) enum Reply {
@@ -283,7 +290,9 @@ impl Handler {
         #[cfg(feature = "record")]
         {
             let Pending { request, is_proxied } = pending;
-            self.state.record(is_proxied, elapsed, &request, &response)?;
+            let stall_body_after = response.extensions().get::<StallBodyAfter>().map(|limit| limit.0);
+            self.state
+                .record(is_proxied, elapsed, &request, &response, stall_body_after)?;
         }
         #[cfg(not(feature = "record"))]
         let _ = (pending, elapsed);
@@ -387,7 +396,7 @@ impl Handler {
 
     /// Matches the request against the mocks and builds the reply, a 404 when none matched.
     fn mock_reply(&self, req: &HttpMockRequest) -> Result<Reply, Error> {
-        let Some(definition) = self.state.serve_mock(req) else {
+        let Some((definition, stall_body_after)) = self.state.serve_mock(req) else {
             return Ok(Reply::Mock {
                 delay: None,
                 response: response(
@@ -409,7 +418,25 @@ impl Handler {
                 body: definition.body,
             });
 
-        let response: Response<Bytes> = resp_def.try_into().map_err(ResponseDataConversion)?;
+        let mut response: Response<Bytes> = resp_def.try_into().map_err(ResponseDataConversion)?;
+        let len = response.body().len();
+        if let Some(limit) = stall_body_after {
+            let status = response.status();
+            if status.is_informational() || matches!(status, StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT) {
+                response.headers_mut().remove(TRANSFER_ENCODING);
+                response.headers_mut().remove(CONTENT_LENGTH);
+                *response.body_mut() = Bytes::new();
+            } else if req.method_str() == "HEAD" || status == StatusCode::NOT_MODIFIED {
+                response.headers_mut().remove(TRANSFER_ENCODING);
+                response.headers_mut().entry(CONTENT_LENGTH).or_insert(len.into());
+                *response.body_mut() = Bytes::new();
+            } else if limit < len {
+                // Hyper derives the full Content-Length from the body's exact size hint.
+                response.headers_mut().remove(TRANSFER_ENCODING);
+                response.headers_mut().remove(CONTENT_LENGTH);
+                response.extensions_mut().insert(StallBodyAfter(limit));
+            }
+        }
 
         Ok(Reply::Mock { delay, response })
     }
@@ -627,6 +654,7 @@ mod tests {
                 ..Default::default()
             },
             up_to_n_times: None,
+            stall_body_after: None,
         }
     }
 

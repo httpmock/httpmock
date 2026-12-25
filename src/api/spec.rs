@@ -4367,7 +4367,13 @@ pub struct Then {
     // Arc lets setup and this owned builder share state without lifetime parameters.
     // Mutex allows mutation of that state while keeping the builder Send + Sync for spawned tasks.
     pub(crate) response_template: Arc<Mutex<MockServerHttpResponse>>,
-    pub(crate) up_to_n_times: Arc<Mutex<Option<usize>>>,
+    pub(crate) limits: Arc<Mutex<ThenLimits>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ThenLimits {
+    pub(crate) up_to_n_times: Option<usize>,
+    pub(crate) stall_body_after: Option<usize>,
 }
 
 impl Then {
@@ -4759,6 +4765,46 @@ impl Then {
         self
     }
 
+    /// Sends the response headers and the first `bytes` bytes of the body, then leaves
+    /// the body unfinished until the client cancels. Set a read timeout on the client.
+    ///
+    /// Unlike [`Then::delay`], this lets the client start reading the response. A limit of
+    /// zero stalls before the first byte. Bodies no longer than the limit are sent normally.
+    /// HEAD requests and responses without a body do not stall.
+    ///
+    /// A stalled response uses the full body length as `Content-Length`, overriding any
+    /// configured `Content-Length` or `Transfer-Encoding`. Other HTTP/2 streams can proceed.
+    ///
+    /// # Panics
+    /// Creating the mock panics if the remote server predates this method.
+    ///
+    /// # Example
+    /// ```
+    /// use httpmock::MockServer;
+    /// use std::{io::Read, time::Duration};
+    ///
+    /// let server = MockServer::start();
+    /// server.mock(|when, then| {
+    ///     when.path("/download");
+    ///     then.body("abcdef").stall_body_after(3);
+    /// });
+    ///
+    /// let mut response = reqwest::blocking::Client::new()
+    ///     .get(server.url("/download"))
+    ///     .timeout(Duration::from_secs(5))
+    ///     .send().unwrap();
+    /// assert_eq!(response.content_length(), Some(6));
+    /// let mut prefix = [0; 3];
+    /// response.read_exact(&mut prefix).unwrap();
+    /// assert_eq!(&prefix, b"abc");
+    /// ```
+    pub fn stall_body_after(self, bytes: usize) -> Self {
+        update_mutex(&self.limits, |limits| {
+            limits.stall_body_after = Some(bytes);
+        });
+        self
+    }
+
     /// Limits the mock to serving up to `n` calls.
     ///
     /// Once the mock has served `n` calls, it stops matching and later requests fall through to
@@ -4812,8 +4858,8 @@ impl Then {
     /// healthy.assert_calls(1);
     /// ```
     pub fn up_to_n_times(self, n: usize) -> Self {
-        update_mutex(&self.up_to_n_times, |limit| {
-            *limit = Some(n);
+        update_mutex(&self.limits, |limits| {
+            limits.up_to_n_times = Some(n);
         });
         self
     }

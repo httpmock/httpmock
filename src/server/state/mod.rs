@@ -224,7 +224,7 @@ impl HttpMockStateManager {
         })
     }
 
-    pub(crate) fn serve_mock(&self, req: &HttpMockRequest) -> Option<MockServerHttpResponse> {
+    pub(crate) fn serve_mock(&self, req: &HttpMockRequest) -> Option<(MockServerHttpResponse, Option<usize>)> {
         let mut state = self.state.lock().unwrap();
 
         let req = Arc::new(req.clone());
@@ -247,7 +247,7 @@ impl HttpMockStateManager {
             let mock = state.mocks.get_mut(&found_id).unwrap();
             mock.call_counter += 1;
 
-            return Some(mock.definition.response.clone());
+            return Some((mock.definition.response.clone(), mock.definition.stall_body_after));
         }
 
         tracing::debug!("Could not match any mock to the following request: {:#?}", req);
@@ -362,6 +362,7 @@ mod tests {
             request: RequestRequirements::default(),
             response: MockServerHttpResponse::default(),
             up_to_n_times,
+            stall_body_after: None,
         }
     }
 
