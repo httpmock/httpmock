@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-### Changes
+### Breaking changes
 
-- The `QUERY` HTTP method now supported in Mock request matchers
+- `QUERY` requests can now be matched. `Method` has the new `QUERY` variant and is now
+  `#[non_exhaustive]`, so a `match` on it needs a wildcard arm, and methods added later
+  won't break matches again ([#358](https://github.com/httpmock/httpmock/pull/358)).
 
 ## Version 0.9.1
 

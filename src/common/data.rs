@@ -1132,6 +1132,7 @@ pub struct ForwardingRuleConfig {
 
 /// Represents an HTTP method.
 #[derive(Serialize, Deserialize, Debug)]
+#[non_exhaustive]
 pub enum Method {
     GET,
     HEAD,
