@@ -129,12 +129,19 @@ fn read_mock_file(reference: &str, mock_directory: &Path, definition_file: &Path
 }
 
 pub fn deserialize_mock_defs_from_yaml(yaml_content: &str) -> Result<Vec<StaticMockDefinition>, Error> {
-    // Only `true` and `false` are booleans, like in YAML 1.2 and with serde_yaml before, so an
-    // unquoted `yes` or `on` in a `json_body` mapping stays a string.
-    // The limits apply to each document, as a recording has one document per request and can grow
-    // past the default limits for a whole file.
     let options = serde_saphyr::options! {
+        // An unquoted `yes`, `01234`, `1_000` or `0XFF` in a `json_body` mapping stays a string, as
+        // it did with serde_yaml.
         strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
+        // The `_base64` fields are decoded later, so they need the text as it is.
+        ignore_binary_tag_for_string: true,
+        // TODO(0.10): remove, so that `~`, `null` and empty values are an error where text is expected.
+        null_as_string: true,
+        // A recording has one document per request, so it can grow past the default limits for a
+        // whole file.
         budget_scope: serde_saphyr::budget::EnforcingPolicy::PerDocument,
     };
     Ok(serde_saphyr::from_multiple_with_options(yaml_content, options)?)
@@ -190,6 +197,14 @@ mod tests {
         format!("when:\n  path: /test\nthen:\n  status: 200\n  {response}\n")
     }
 
+    fn read_mock(response: &str) -> MockDefinition {
+        let definition = deserialize_mock_defs_from_yaml(&mock_yaml(response))
+            .unwrap()
+            .pop()
+            .unwrap();
+        definition.try_into().unwrap()
+    }
+
     #[test]
     fn json_body_is_converted_to_response_bytes() {
         let yaml = r#"when:
@@ -218,6 +233,33 @@ then:
             mock.response.body.unwrap().as_ref(),
             br#"{"enabled":"yes","mode":"on"}"#
         );
+    }
+
+    #[test]
+    fn ambiguous_numbers_stay_strings_in_json_body() {
+        let mock = read_mock("json_body:\n    zip: 01234\n    underscore: 1_000\n    prefix: 0XFF\n    number: 1234");
+
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(mock.response.body.unwrap().as_ref()).unwrap(),
+            serde_json::json!({ "zip": "01234", "underscore": "1_000", "prefix": "0XFF", "number": 1234 })
+        );
+    }
+
+    #[test]
+    fn binary_tag_is_accepted_on_body_base64() {
+        let mock = read_mock("body_base64: !!binary AID/QQ==");
+        assert_eq!(mock.response.body.unwrap().as_ref(), [0x00, 0x80, 0xff, b'A']);
+    }
+
+    #[test]
+    fn null_header_values_are_read_as_text() {
+        for value in ["", "~", "null"] {
+            let mock = read_mock(&format!("header:\n    - name: x-test\n      value: {value}"));
+            assert_eq!(
+                mock.response.headers.unwrap(),
+                [("x-test".to_string(), value.to_string())]
+            );
+        }
     }
 
     #[test]
