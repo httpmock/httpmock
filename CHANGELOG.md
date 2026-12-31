@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- Mock files and recordings with more than 1024 YAML documents can be read again, which failed
+  since 0.9.1 ([#368](https://github.com/httpmock/httpmock/issues/368)) (thanks
+  [@bourumir-wyngs](https://github.com/bourumir-wyngs)).
+
 ## Version 0.9.1
 
 ### Changes

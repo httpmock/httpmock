@@ -131,7 +131,12 @@ fn read_mock_file(reference: &str, mock_directory: &Path, definition_file: &Path
 pub fn deserialize_mock_defs_from_yaml(yaml_content: &str) -> Result<Vec<StaticMockDefinition>, Error> {
     // Only `true` and `false` are booleans, like in YAML 1.2 and with serde_yaml before, so an
     // unquoted `yes` or `on` in a `json_body` mapping stays a string.
-    let options = serde_saphyr::options! { strict_booleans: true };
+    // The limits apply to each document, as a recording has one document per request and can grow
+    // past the default limits for a whole file.
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+        budget_scope: serde_saphyr::budget::EnforcingPolicy::PerDocument,
+    };
     Ok(serde_saphyr::from_multiple_with_options(yaml_content, options)?)
 }
 
@@ -219,6 +224,12 @@ then:
     fn empty_documents_are_skipped() {
         let yaml = format!("---\n{}---\n---\n{}---\n", mock_yaml("delay: 1"), mock_yaml("delay: 2"));
         assert_eq!(deserialize_mock_defs_from_yaml(&yaml).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn number_of_documents_is_not_limited() {
+        let yaml = vec![mock_yaml("delay: 1"); 2_000].join("---\n");
+        assert_eq!(deserialize_mock_defs_from_yaml(&yaml).unwrap().len(), 2_000);
     }
 
     #[test]
