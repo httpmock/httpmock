@@ -139,7 +139,7 @@ hyper = { version = "1", features = ["server", "http1", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "http1"] }
 http-body-util = "0.1"
 tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "net"] }
-colored = { version = "3", optional = true }
+colored = { package = "tinto", version = "0.1", optional = true }
 clap = { version = "4", features = ["derive", "env"], optional = true }
 serde-saphyr = { version = "3", default-features = false, features = ["serialize", "deserialize"], optional = true }
 headers = { version = "0.4", optional = true }
