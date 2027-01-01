@@ -138,8 +138,6 @@ pub fn deserialize_mock_defs_from_yaml(yaml_content: &str) -> Result<Vec<StaticM
         lowercase_radix_prefixes_only: true,
         // The `_base64` fields are decoded later, so they need the text as it is.
         ignore_binary_tag_for_string: true,
-        // TODO(0.10): remove, so that `~`, `null` and empty values are an error where text is expected.
-        null_as_string: true,
         // A recording has one document per request, so it can grow past the default limits for a
         // whole file.
         budget_scope: serde_saphyr::budget::EnforcingPolicy::PerDocument,
@@ -252,9 +250,16 @@ then:
     }
 
     #[test]
-    fn null_header_values_are_read_as_text() {
+    fn null_header_values_must_be_quoted() {
         for value in ["", "~", "null"] {
-            let mock = read_mock(&format!("header:\n    - name: x-test\n      value: {value}"));
+            let header = |value: &str| format!("header:\n    - name: x-test\n      value: {value}");
+
+            let err = deserialize_mock_defs_from_yaml(&mock_yaml(&header(value)))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("null"), "{value:?}: {err}");
+
+            let mock = read_mock(&header(&format!("\"{value}\"")));
             assert_eq!(
                 mock.response.headers.unwrap(),
                 [("x-test".to_string(), value.to_string())]

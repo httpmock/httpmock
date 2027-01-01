@@ -14,6 +14,13 @@
   `#[non_exhaustive]`, so a `match` on it needs a wildcard arm, and methods added later
   won't break matches again ([#358](https://github.com/httpmock/httpmock/pull/358)).
 
+- The deprecated `remote-https` feature was removed. Use `proxy` instead, which is all it enabled
+  since 0.9.1.
+
+- An unquoted `~`, `null` or empty value in a mock file is now an error where text is expected, like
+  a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
+  header.
+
 ## Version 0.9.2
 
 ### Changes

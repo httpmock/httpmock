@@ -78,8 +78,6 @@ pub enum Error {
     #[cfg(feature = "proxy")]
     #[error("failed to send HTTP request: {0}")]
     HttpClient(#[from] HttpClientError),
-    #[error("invalid header: {0}")]
-    InvalidHeader(String),
 }
 
 /// What the transport has to do for a request. The [`Handler`] decides this without doing any
