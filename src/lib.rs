@@ -114,8 +114,6 @@
 //! * `proxy`: forwarding and proxy rules, see [`MockServer::forward_to`] and
 //!   [`MockServer::proxy`]. Brings the TLS client for HTTPS targets (`rustls` with the aws-lc-rs
 //!   provider and `hyper-rustls`). Implies `remote`.
-//! * `remote-https`: deprecated, use `proxy`. It only enables `proxy` now and will be removed in
-//!   0.10. The connection to a standalone server itself always uses plain HTTP.
 //! * `record`: recording traffic with [`MockServer::record`] and reading mock specifications
 //!   from YAML files (`serde-saphyr`). Implies `proxy`.
 //! * `https`: the mock server terminates TLS on the same port it serves plain HTTP on, generating
