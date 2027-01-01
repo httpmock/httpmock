@@ -119,3 +119,34 @@ fn forwarding_to_an_unreachable_target_answers_with_500() {
             .starts_with("cannot process request: failed to send HTTP request:")
     );
 }
+
+#[test]
+#[should_panic(expected = "invalid forwarding target '/relative'")]
+fn forwarding_to_an_invalid_target_panics() {
+    MockServer::start().forward_to("/relative", |_| {});
+}
+
+#[test]
+#[should_panic(expected = "invalid header name 'not a header name'")]
+fn forwarding_with_an_invalid_header_panics() {
+    MockServer::start().forward_to("http://localhost:12345", |rule| {
+        rule.add_request_header("not a header name", "1");
+    });
+}
+
+#[test]
+#[should_panic(expected = "invalid header name 'not a header name'")]
+fn proxying_with_an_invalid_header_panics() {
+    MockServer::start().proxy(|rule| {
+        rule.add_request_header("not a header name", "1");
+    });
+}
+
+/// A remote server rejects the rule through its admin API.
+#[cfg(feature = "remote")]
+#[test]
+#[should_panic(expected = "invalid forwarding target '/relative'")]
+fn forwarding_to_an_invalid_target_on_a_remote_server_panics() {
+    crate::with_standalone_server();
+    MockServer::connect("localhost:5050").forward_to("/relative", |_| {});
+}

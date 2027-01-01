@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- `MockServer::forward_to` and `MockServer::proxy`, and their async variants, now panic when the
+  rule is invalid, instead of the matching requests failing later. This applies to forwarding
+  targets that can't be parsed, have no host or use a scheme other than `http` or `https`, and to
+  invalid header names and values. A target without a scheme, like `localhost:8080`, still uses
+  `http` ([#260](https://github.com/httpmock/httpmock/pull/260)).
+
 ## Version 0.9.2
 
 ### Changes
