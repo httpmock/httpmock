@@ -10,6 +10,10 @@
   invalid header names and values. A target without a scheme, like `localhost:8080`, still uses
   `http` ([#260](https://github.com/httpmock/httpmock/pull/260)).
 
+- `QUERY` requests can now be matched. `Method` has the new `QUERY` variant and is now
+  `#[non_exhaustive]`, so a `match` on it needs a wildcard arm, and methods added later
+  won't break matches again ([#358](https://github.com/httpmock/httpmock/pull/358)).
+
 ## Version 0.9.2
 
 ### Changes
