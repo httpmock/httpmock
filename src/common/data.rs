@@ -957,6 +957,9 @@ pub struct MockDefinition {
     /// validates it and moves it to [`ActiveMock::up_to_n_times`] when adding the mock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_to_n_times: Option<usize>,
+    // Keep transport options off MockServerHttpResponse: it is public and can be built with a struct literal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_body_after: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

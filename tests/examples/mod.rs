@@ -18,6 +18,7 @@ mod query_param_tests;
 mod record_and_playback_tests;
 mod reset_tests;
 mod showcase_tests;
+mod stall_body_after_tests;
 mod standalone_tests;
 mod string_body_tests;
 mod up_to_n_times_tests;

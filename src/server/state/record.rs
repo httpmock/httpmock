@@ -110,6 +110,7 @@ impl HttpMockStateManager {
         time_taken: Duration,
         req: &HttpMockRequest,
         res: IntoResponse,
+        stall_body_after: Option<usize>,
     ) -> Result<(), Error> {
         let mut state = self.state.lock().unwrap();
 
@@ -129,7 +130,7 @@ impl HttpMockStateManager {
 
         for id in recording_ids {
             let rec = state.recording.recordings.get_mut(&id).unwrap();
-            let definition = build_mock_definition(is_proxied, time_taken, req, &res, &rec.config)?;
+            let definition = build_mock_definition(is_proxied, time_taken, req, &res, &rec.config, stall_body_after)?;
             rec.mocks.push(definition);
         }
 
@@ -143,6 +144,7 @@ fn build_mock_definition(
     request: &HttpMockRequest,
     response: &MockServerHttpResponse,
     config: &RecordingRuleConfig,
+    stall_body_after: Option<usize>,
 ) -> Result<MockDefinition, Error> {
     // ************************************************************************************
     // Request
@@ -223,5 +225,6 @@ fn build_mock_definition(
         request,
         response,
         up_to_n_times: None,
+        stall_body_after,
     })
 }

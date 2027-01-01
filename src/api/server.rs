@@ -27,7 +27,7 @@ use crate::{
     Mock,
     api::{
         LocalMockServerAdapter, ServerAdapter,
-        spec::{Then, When},
+        spec::{Then, ThenLimits, When},
     },
     common::{
         data::{MockDefinition, MockServerHttpResponse, RequestRequirements},
@@ -333,7 +333,7 @@ impl MockServer {
     {
         let req = Arc::new(Mutex::new(RequestRequirements::default()));
         let res = Arc::new(Mutex::new(MockServerHttpResponse::default()));
-        let up_to_n_times = Arc::new(Mutex::new(None));
+        let limits = Arc::new(Mutex::new(ThenLimits::default()));
 
         spec_fn(
             When {
@@ -341,11 +341,14 @@ impl MockServer {
             },
             Then {
                 response_template: res.clone(),
-                up_to_n_times: up_to_n_times.clone(),
+                limits: limits.clone(),
             },
         );
 
-        let up_to_n_times = take_from_mutex(&up_to_n_times);
+        let ThenLimits {
+            up_to_n_times,
+            stall_body_after,
+        } = take_from_mutex(&limits);
         let adapter = &self.server_adapter;
 
         let response = adapter
@@ -353,15 +356,23 @@ impl MockServer {
                 request: take_from_mutex(&req),
                 response: take_from_mutex(&res),
                 up_to_n_times,
+                stall_body_after,
             })
             .await
             .expect("Cannot deserialize mock server response");
 
-        // Servers that predate `up_to_n_times` ignore the field and would serve the mock without
-        // a limit. Remove the mock again before failing.
-        if up_to_n_times.is_some() && response.up_to_n_times.is_none() {
+        // Older servers ignore unknown fields. Remove the mock rather than silently serving
+        // an unlimited number of calls or a complete body.
+        let unsupported = if up_to_n_times.is_some() && response.up_to_n_times.is_none() {
+            Some("up_to_n_times")
+        } else if stall_body_after.is_some() && response.definition.stall_body_after.is_none() {
+            Some("stall_body_after")
+        } else {
+            None
+        };
+        if let Some(option) = unsupported {
             adapter.delete_mock(response.id).await.ok();
-            panic!("The mock server does not support up_to_n_times. Upgrade the mock server to use it.");
+            panic!("The mock server does not support {option}. Upgrade the mock server to use it.");
         }
 
         Mock::new(response.id, self)

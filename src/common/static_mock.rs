@@ -297,6 +297,8 @@ pub struct StaticHTTPResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stall_body_after: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub up_to_n_times: Option<usize>,
 }
 
@@ -447,6 +449,7 @@ impl TryInto<MockDefinition> for StaticMockDefinition {
                 respond_with: None,
             },
             up_to_n_times: self.then.up_to_n_times,
+            stall_body_after: self.then.stall_body_after,
         })
     }
 }
@@ -710,6 +713,7 @@ impl TryFrom<&MockDefinition> for StaticMockDefinition {
                 // by 1000 and adding the milliseconds (also a u64), potentially
                 // exceeding the u64 limit.
                 delay: value.response.delay,
+                stall_body_after: value.stall_body_after,
                 up_to_n_times: value.up_to_n_times,
             },
         })
