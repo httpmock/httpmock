@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'httpmock/httpmock' && github.ref == 'refs/heads/master'
+    if: github.repository == 'httpmock/httpmock' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/0.9')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
