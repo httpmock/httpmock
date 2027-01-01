@@ -1135,6 +1135,7 @@ pub struct ForwardingRuleConfig {
 
 /// Represents an HTTP method.
 #[derive(Serialize, Deserialize, Debug)]
+#[non_exhaustive]
 pub enum Method {
     GET,
     HEAD,
@@ -1145,6 +1146,7 @@ pub enum Method {
     OPTIONS,
     TRACE,
     PATCH,
+    QUERY,
 }
 
 impl PartialEq<Method> for http::method::Method {
@@ -1167,6 +1169,7 @@ impl FromStr for Method {
             "OPTIONS" => Ok(Method::OPTIONS),
             "TRACE" => Ok(Method::TRACE),
             "PATCH" => Ok(Method::PATCH),
+            "QUERY" => Ok(Method::QUERY),
             _ => Err(format!("Invalid HTTP method {input}")),
         }
     }

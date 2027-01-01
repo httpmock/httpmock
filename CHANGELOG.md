@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- `MockServer::forward_to` and `MockServer::proxy`, and their async variants, now panic when the
+  rule is invalid, instead of the matching requests failing later. This applies to forwarding
+  targets that can't be parsed, have no host or use a scheme other than `http` or `https`, and to
+  invalid header names and values. A target without a scheme, like `localhost:8080`, still uses
+  `http` ([#260](https://github.com/httpmock/httpmock/pull/260)).
+
+- `QUERY` requests can now be matched. `Method` has the new `QUERY` variant and is now
+  `#[non_exhaustive]`, so a `match` on it needs a wildcard arm, and methods added later
+  won't break matches again ([#358](https://github.com/httpmock/httpmock/pull/358)).
+
+## Version 0.9.2
+
+### Changes
+
+- Mock files and recordings with more than 1024 YAML documents can be read again, which failed
+  since 0.9.1 ([#368](https://github.com/httpmock/httpmock/issues/368)) (thanks
+  [@bourumir-wyngs](https://github.com/bourumir-wyngs)).
+
+- Unquoted values like `01234`, `1_000` or `0XFF` in a `json_body` mapping stay strings again, and
+  a `!!binary` tag on `body_base64` works again, like in 0.9.0
+  ([#369](https://github.com/httpmock/httpmock/issues/369)) (thanks
+  [@bourumir-wyngs](https://github.com/bourumir-wyngs)).
+
+- An unquoted `~`, `null` or empty value where text is expected, like a header value, is read as
+  that text again. This is deprecated and will be an error in 0.10, so quote the value, for example
+  `value: ""` for an empty header.
+
 ## Version 0.9.1
 
 ### Changes
