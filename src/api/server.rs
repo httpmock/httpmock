@@ -355,7 +355,7 @@ impl MockServer {
                 up_to_n_times,
             })
             .await
-            .expect("Cannot deserialize mock server response");
+            .expect("Cannot create mock");
 
         // Servers that predate `up_to_n_times` ignore the field and would serve the mock without
         // a limit. Remove the mock again before failing.
@@ -1306,7 +1306,7 @@ impl MockServer {
             .server_adapter
             .create_mocks_from_recording(content.as_ref())
             .await
-            .expect("Cannot deserialize mock server response");
+            .expect("Cannot create mocks from recording");
 
         MockSet {
             ids: response,
