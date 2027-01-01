@@ -28,6 +28,20 @@ fn headers_test() {
 }
 
 #[test]
+fn non_ascii_response_header_test() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.path("/test");
+        then.status(200).header("x-name", "Jürgen");
+    });
+
+    let response = Client::new().get(server.url("/test")).send().unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
+}
+
+#[test]
 fn headers_test_header_count_regex() {
     // Arrange
     let server = MockServer::start();

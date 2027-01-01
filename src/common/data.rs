@@ -444,7 +444,7 @@ impl TryFrom<&HttpMockResponse> for http::Response<Bytes> {
                 let header_name = http::header::HeaderName::try_from(name.clone())
                     .map_err(|_| Error::ResponseConversion(format!("invalid header name: {name}")))?;
 
-                let header_value = http::header::HeaderValue::try_from(value.clone())
+                let header_value = http::header::HeaderValue::from_bytes(value.as_bytes())
                     .map_err(|_| Error::ResponseConversion(format!("invalid header value for '{name}': {value}")))?;
 
                 builder = builder.header(header_name, header_value);
@@ -710,9 +710,8 @@ impl TryFrom<&http::Response<Bytes>> for MockServerHttpResponse {
         let mut headers = Vec::with_capacity(value.headers().len());
 
         for (key, value) in value.headers() {
-            let value = value
-                .to_str()
-                .map_err(|err| Error::HeaderDeserialization(err.to_string()))?;
+            let value =
+                std::str::from_utf8(value.as_bytes()).map_err(|err| Error::HeaderDeserialization(err.to_string()))?;
 
             headers.push((key.as_str().to_string(), value.to_string()))
         }
