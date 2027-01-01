@@ -63,8 +63,7 @@ fn parse_headers(headers: &[(String, String)]) -> Result<Vec<(HeaderName, Header
             let header_name = name
                 .parse()
                 .map_err(|err| Error::ValidationError(format!("invalid header name '{name}': {err}")))?;
-            let header_value = value
-                .parse()
+            let header_value = HeaderValue::from_bytes(value.as_bytes())
                 .map_err(|err| Error::ValidationError(format!("invalid value for header '{name}': {err}")))?;
             Ok((header_name, header_value))
         })
@@ -189,5 +188,22 @@ impl HttpMockStateManager {
             .values()
             .find(|&rule| request_matches(req, &rule.active.config.request_requirements))
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_headers_accept_non_ascii_values() {
+        let headers = parse_headers(&[("x-name".into(), "Jürgen".into())]).unwrap();
+
+        assert_eq!(headers[0].1.as_bytes(), "Jürgen".as_bytes());
+    }
+
+    #[test]
+    fn rule_headers_reject_control_characters() {
+        parse_headers(&[("x-name".into(), "a\nb".into())]).unwrap_err();
     }
 }
