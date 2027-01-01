@@ -88,7 +88,9 @@ impl MockServerAdapter for LocalMockServerAdapter {
         &self,
         config: ForwardingRuleConfig,
     ) -> Result<ActiveForwardingRule, ServerAdapterError> {
-        Ok(self.state.create_forwarding_rule(config))
+        self.state
+            .create_forwarding_rule(config)
+            .map_err(|err| UpstreamError(err.to_string()))
     }
 
     #[cfg(feature = "proxy")]
@@ -99,7 +101,9 @@ impl MockServerAdapter for LocalMockServerAdapter {
 
     #[cfg(feature = "proxy")]
     async fn create_proxy_rule(&self, config: ProxyRuleConfig) -> Result<ActiveProxyRule, ServerAdapterError> {
-        Ok(self.state.create_proxy_rule(config))
+        self.state
+            .create_proxy_rule(config)
+            .map_err(|err| UpstreamError(err.to_string()))
     }
 
     #[cfg(feature = "proxy")]

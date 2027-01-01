@@ -24,7 +24,7 @@ use std::{
 
 use http::StatusCode;
 #[cfg(feature = "proxy")]
-use http::{HeaderValue, Uri, uri::Scheme};
+use http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use hyper::{Method, Request, Response, body::Bytes};
 use path_tree::{Path, PathTree};
 use serde::{Serialize, de::DeserializeOwned};
@@ -49,10 +49,10 @@ use crate::{
 #[cfg(feature = "proxy")]
 use crate::{
     common::{
-        data::{ActiveForwardingRule, ActiveProxyRule, ForwardingRuleConfig, ProxyRuleConfig},
+        data::{ForwardingRuleConfig, ProxyRuleConfig},
         http::Error as HttpClientError,
     },
-    server::handler::Error::InvalidHeader,
+    server::state::{ForwardingRule, ProxyRule},
 };
 
 #[derive(Error, Debug)]
@@ -365,9 +365,9 @@ impl Handler {
 
         #[cfg(feature = "proxy")]
         let reply = if let Some(rule) = self.state.find_forward_rule(&request) {
-            Reply::Forward(forward_request(&rule, req)?)
+            Reply::Forward(forward_request(rule, req)?)
         } else if let Some(rule) = self.state.find_proxy_rule(&request) {
-            Reply::Proxy(proxy_request(&rule, req)?)
+            Reply::Proxy(proxy_request(rule, req))
         } else {
             self.mock_reply(&request)?
         };
@@ -419,7 +419,7 @@ impl Handler {
 impl Handler {
     fn handle_add_forwarding_rule(&self, req: &Request<Bytes>) -> Result<Response<Bytes>, Error> {
         let config: ForwardingRuleConfig = parse_json_body(req)?;
-        let active_forwarding_rule = self.state.create_forwarding_rule(config);
+        let active_forwarding_rule = self.state.create_forwarding_rule(config)?;
         response(StatusCode::CREATED, Some(active_forwarding_rule))
     }
 
@@ -440,7 +440,7 @@ impl Handler {
 
     fn handle_add_proxy_rule(&self, req: &Request<Bytes>) -> Result<Response<Bytes>, Error> {
         let config: ProxyRuleConfig = parse_json_body(req)?;
-        let active_proxy_rule = self.state.create_proxy_rule(config);
+        let active_proxy_rule = self.state.create_proxy_rule(config)?;
         response(StatusCode::CREATED, Some(active_proxy_rule))
     }
 
@@ -462,30 +462,18 @@ impl Handler {
 
 /// Rewrites a request for the target of the forwarding rule that matched it.
 #[cfg(feature = "proxy")]
-fn forward_request(rule: &ActiveForwardingRule, req: Request<Bytes>) -> Result<Request<Bytes>, Error> {
-    let to_base_uri: Uri = rule.config.target_base_url.parse().unwrap();
-
+fn forward_request(rule: ForwardingRule, req: Request<Bytes>) -> Result<Request<Bytes>, Error> {
     let (mut req_parts, body) = req.into_parts();
 
     // We need to remove the host header, because it contains the host of this mock server.
     req_parts.headers.remove(http::header::HOST);
 
     let mut uri_parts = req_parts.uri.into_parts();
-    uri_parts.authority = Some(to_base_uri.authority().unwrap().clone());
-    uri_parts.scheme = Some(to_base_uri.scheme().cloned().unwrap_or(Scheme::HTTP));
-    req_parts.uri = Uri::from_parts(uri_parts).unwrap();
+    uri_parts.authority = Some(rule.authority);
+    uri_parts.scheme = Some(rule.scheme);
+    req_parts.uri = Uri::from_parts(uri_parts).map_err(|err| RequestConversion(err.to_string()))?;
 
-    if !rule.config.request_header.is_empty() {
-        for (key, value) in &rule.config.request_header {
-            let key =
-                http::HeaderName::from_str(key).map_err(|err| InvalidHeader(format!("invalid header key: {err}")))?;
-
-            let value =
-                HeaderValue::from_str(value).map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
-
-            req_parts.headers.append(key, value);
-        }
-    }
+    append_headers(&mut req_parts.headers, rule.headers);
 
     // The HTTP client writes the absolute URI in origin-form, with a Host header, as origin
     // servers expect.
@@ -494,24 +482,20 @@ fn forward_request(rule: &ActiveForwardingRule, req: Request<Bytes>) -> Result<R
 
 /// Rewrites a request for its own origin, as a proxy rule matched it.
 #[cfg(feature = "proxy")]
-fn proxy_request(rule: &ActiveProxyRule, mut req: Request<Bytes>) -> Result<Request<Bytes>, Error> {
-    if !rule.config.request_header.is_empty() {
-        let headers = req.headers_mut();
-
-        for (key, value) in &rule.config.request_header {
-            let key =
-                http::HeaderName::from_str(key).map_err(|err| InvalidHeader(format!("invalid header key: {err}")))?;
-
-            let value =
-                HeaderValue::from_str(value).map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
-
-            headers.append(key, value);
-        }
-    }
+fn proxy_request(rule: ProxyRule, mut req: Request<Bytes>) -> Request<Bytes> {
+    append_headers(req.headers_mut(), rule.headers);
 
     // The HTTP client writes the absolute URI in origin-form, with a Host header, as origin
     // servers expect.
-    Ok(req)
+    req
+}
+
+/// Adds the headers of a rule and keeps the values the client already sent.
+#[cfg(feature = "proxy")]
+fn append_headers(headers: &mut HeaderMap, rule_headers: Vec<(HeaderName, HeaderValue)>) {
+    for (name, value) in rule_headers {
+        headers.append(name, value);
+    }
 }
 
 #[cfg(feature = "record")]
@@ -732,11 +716,14 @@ mod tests {
         #[test]
         fn forwarding_rule_rewrites_the_request_for_its_target() {
             let handler = handler();
-            handler.state.create_forwarding_rule(ForwardingRuleConfig {
-                target_base_url: "https://upstream.test:8443".to_string(),
-                request_header: vec![("x-forwarded-by".to_string(), "httpmock".to_string())],
-                ..Default::default()
-            });
+            handler
+                .state
+                .create_forwarding_rule(ForwardingRuleConfig {
+                    target_base_url: "https://upstream.test:8443".to_string(),
+                    request_header: vec![("x-forwarded-by".to_string(), "httpmock".to_string())],
+                    ..Default::default()
+                })
+                .unwrap();
 
             let (proxied, upstream) =
                 upstream_request(handler.handle(request("GET", "http://localhost:1234/api?x=1")).unwrap());
@@ -749,10 +736,13 @@ mod tests {
         #[test]
         fn forwarding_target_without_scheme_gets_http() {
             let handler = handler();
-            handler.state.create_forwarding_rule(ForwardingRuleConfig {
-                target_base_url: "upstream.test:8080".to_string(),
-                ..Default::default()
-            });
+            handler
+                .state
+                .create_forwarding_rule(ForwardingRuleConfig {
+                    target_base_url: "upstream.test:8080".to_string(),
+                    ..Default::default()
+                })
+                .unwrap();
 
             let (_, upstream) = upstream_request(handler.handle(request("GET", "https://localhost:1234/api")).unwrap());
 
@@ -762,10 +752,13 @@ mod tests {
         #[test]
         fn proxy_rule_keeps_the_origin_and_adds_headers() {
             let handler = handler();
-            handler.state.create_proxy_rule(ProxyRuleConfig {
-                request_header: vec![("x-added".to_string(), "1".to_string())],
-                ..Default::default()
-            });
+            handler
+                .state
+                .create_proxy_rule(ProxyRuleConfig {
+                    request_header: vec![("x-added".to_string(), "1".to_string())],
+                    ..Default::default()
+                })
+                .unwrap();
 
             let (proxied, upstream) =
                 upstream_request(handler.handle(request("GET", "http://origin.test/path")).unwrap());
@@ -778,11 +771,14 @@ mod tests {
         #[test]
         fn forwarding_rule_takes_precedence_over_proxy_rule() {
             let handler = handler();
-            handler.state.create_proxy_rule(ProxyRuleConfig::default());
-            handler.state.create_forwarding_rule(ForwardingRuleConfig {
-                target_base_url: "http://upstream.test".to_string(),
-                ..Default::default()
-            });
+            handler.state.create_proxy_rule(ProxyRuleConfig::default()).unwrap();
+            handler
+                .state
+                .create_forwarding_rule(ForwardingRuleConfig {
+                    target_base_url: "http://upstream.test".to_string(),
+                    ..Default::default()
+                })
+                .unwrap();
 
             let (proxied, _) = upstream_request(handler.handle(request("GET", "http://origin.test/")).unwrap());
 
@@ -790,16 +786,92 @@ mod tests {
         }
 
         #[test]
-        fn invalid_rule_header_is_an_error() {
-            let handler = handler();
-            handler.state.create_proxy_rule(ProxyRuleConfig {
-                request_header: vec![("not a header name".to_string(), "1".to_string())],
-                ..Default::default()
-            });
+        fn rule_headers_are_added_to_the_ones_the_client_sent() {
+            let request_header = vec![
+                ("x-tag".to_string(), "rule-1".to_string()),
+                ("x-tag".to_string(), "rule-2".to_string()),
+            ];
+            let forwarding = handler();
+            forwarding
+                .state
+                .create_forwarding_rule(ForwardingRuleConfig {
+                    target_base_url: "http://upstream.test".to_string(),
+                    request_header: request_header.clone(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let proxying = handler();
+            proxying
+                .state
+                .create_proxy_rule(ProxyRuleConfig {
+                    request_header,
+                    ..Default::default()
+                })
+                .unwrap();
 
-            let result = handler.handle(request("GET", "http://origin.test/path"));
+            for handler in [forwarding, proxying] {
+                let mut req = request("GET", "http://origin.test/");
+                req.headers_mut().insert("x-tag", "client".parse().unwrap());
 
-            assert!(matches!(result, Err(super::super::Error::InvalidHeader(_))));
+                let (_, upstream) = upstream_request(handler.handle(req).unwrap());
+
+                let values: Vec<_> = upstream.headers().get_all("x-tag").iter().collect();
+                assert_eq!(values, ["client", "rule-1", "rule-2"]);
+            }
+        }
+
+        #[test]
+        fn invalid_forwarding_target_is_rejected_when_the_rule_is_created() {
+            for (target, reason) in [
+                ("http://not a host", "invalid uri character"),
+                ("/just/a/path", "it has no host"),
+                ("ftp://upstream.test", "the scheme must be http or https"),
+            ] {
+                let err = handler()
+                    .state
+                    .create_forwarding_rule(ForwardingRuleConfig {
+                        target_base_url: target.to_string(),
+                        ..Default::default()
+                    })
+                    .err()
+                    .unwrap();
+
+                assert_eq!(
+                    err.to_string(),
+                    format!("validation error: invalid forwarding target '{target}': {reason}")
+                );
+            }
+        }
+
+        #[test]
+        fn invalid_rule_header_is_rejected_when_the_rule_is_created() {
+            for (name, value, message) in [
+                ("not a header name", "1", "invalid header name 'not a header name'"),
+                ("x-added", "a\nb", "invalid value for header 'x-added'"),
+            ] {
+                let request_header = vec![(name.to_string(), value.to_string())];
+
+                let forwarding = handler()
+                    .state
+                    .create_forwarding_rule(ForwardingRuleConfig {
+                        target_base_url: "http://upstream.test".to_string(),
+                        request_header: request_header.clone(),
+                        ..Default::default()
+                    })
+                    .err()
+                    .unwrap();
+                let proxy = handler()
+                    .state
+                    .create_proxy_rule(ProxyRuleConfig {
+                        request_header,
+                        ..Default::default()
+                    })
+                    .err()
+                    .unwrap();
+
+                assert!(forwarding.to_string().contains(message), "{forwarding}");
+                assert!(proxy.to_string().contains(message), "{proxy}");
+            }
         }
     }
 

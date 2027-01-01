@@ -531,6 +531,9 @@ impl MockServer {
     /// # Returns
     /// A `ForwardingRule` object representing the configured forwarding rule.
     ///
+    /// # Panics
+    /// Panics if the target is not a valid HTTP or HTTPS URL, or if a request header is invalid.
+    ///
     /// # Example
     /// ```rust
     /// use httpmock::prelude::*;
@@ -591,6 +594,9 @@ impl MockServer {
     ///
     /// # Returns
     /// A `ForwardingRule` object representing the configured forwarding rule.
+    ///
+    /// # Panics
+    /// Panics if the target is not a valid HTTP or HTTPS URL, or if a request header is invalid.
     ///
     /// # Example
     /// ```rust
@@ -657,7 +663,7 @@ impl MockServer {
                 request_header: take_from_mutex(&headers),
             })
             .await
-            .expect("Cannot deserialize mock server response");
+            .expect("Cannot create forwarding rule");
 
         ForwardingRule {
             id: response.id,
@@ -679,6 +685,9 @@ impl MockServer {
     ///
     /// # Returns
     /// A `ProxyRule` object representing the configured proxy rule that is stored on the mock server.
+    ///
+    /// # Panics
+    /// Panics if a request header is invalid.
     ///
     /// # Example
     /// ```rust
@@ -744,6 +753,9 @@ impl MockServer {
     /// # Returns
     /// A `ProxyRule` object representing the configured proxy rule.
     ///
+    /// # Panics
+    /// Panics if a request header is invalid.
+    ///
     /// # Example
     /// ```rust
     /// use httpmock::prelude::*;
@@ -808,7 +820,7 @@ impl MockServer {
                 request_header: take_from_mutex(&headers),
             })
             .await
-            .expect("Cannot deserialize mock server response");
+            .expect("Cannot create proxy rule");
 
         ProxyRule {
             id: response.id,
