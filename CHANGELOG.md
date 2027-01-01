@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- A panic in an `is_true` or `is_false` matcher no longer breaks the mock server for all later
+  requests and for the next test that gets the same server from the pool.
+
 ## Version 0.9.2
 
 ### Changes

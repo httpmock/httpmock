@@ -18,7 +18,7 @@ pub(super) struct State {
 
 impl HttpMockStateManager {
     pub(crate) fn create_forwarding_rule(&self, config: ForwardingRuleConfig) -> ActiveForwardingRule {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let rule = ActiveForwardingRule {
             id: state.proxy.next_forwarding_rule_id,
@@ -33,7 +33,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_forwarding_rule(&self, id: usize) -> Option<ActiveForwardingRule> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let result = state.proxy.forwarding_rules.remove(&id);
 
@@ -50,14 +50,14 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_all_forwarding_rules(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         state.proxy.forwarding_rules.clear();
 
         tracing::debug!("Deleted all forwarding rules");
     }
 
     pub(crate) fn create_proxy_rule(&self, config: ProxyRuleConfig) -> ActiveProxyRule {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let rule = ActiveProxyRule {
             id: state.proxy.next_proxy_rule_id,
@@ -72,7 +72,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_proxy_rule(&self, id: usize) -> Option<ActiveProxyRule> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let result = state.proxy.proxy_rules.remove(&id);
 
@@ -89,14 +89,14 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_all_proxy_rules(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         state.proxy.proxy_rules.clear();
 
         tracing::debug!("Deleted all proxy rules");
     }
 
     pub(crate) fn find_forward_rule(&self, req: &HttpMockRequest) -> Option<ActiveForwardingRule> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
 
         state
             .proxy
@@ -107,7 +107,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn find_proxy_rule(&self, req: &HttpMockRequest) -> Option<ActiveProxyRule> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
 
         state
             .proxy

@@ -6,7 +6,7 @@ mod record;
 use std::{
     collections::BTreeMap,
     num::NonZero,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use thiserror::Error;
@@ -78,6 +78,12 @@ impl HttpMockStateManager {
         }
     }
 
+    /// Locks the state, even after a panic poisoned it. User-defined matchers run while the lock
+    /// is held and may panic, but never halfway through a change, so the state stays consistent.
+    fn lock(&self) -> MutexGuard<'_, MockServerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn reset(&self) {
         self.delete_all_mocks();
         self.reset_static_mocks();
@@ -110,7 +116,7 @@ impl HttpMockStateManager {
             .map(validate_up_to_n_times)
             .transpose()?;
 
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let id = state.next_mock_id;
         let active_mock = ActiveMock {
@@ -131,13 +137,13 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn read_mock(&self, id: usize) -> Option<ActiveMock> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
 
         state.mocks.get(&id).cloned()
     }
 
     pub(crate) fn delete_mock(&self, id: usize) -> Result<bool, Error> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         if let Some(m) = state.mocks.get(&id)
             && m.is_static
@@ -155,7 +161,7 @@ impl HttpMockStateManager {
     pub(crate) fn set_up_to_n_times(&self, id: usize, count: usize) -> Result<bool, Error> {
         let count = validate_up_to_n_times(count)?;
 
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let Some(mock) = state.mocks.get_mut(&id) else {
             return Ok(false);
@@ -173,7 +179,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_all_mocks(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         state.mocks.retain(|_, mock| mock.is_static);
 
@@ -183,7 +189,7 @@ impl HttpMockStateManager {
     /// Clears the call counters of static mocks, which survive a reset, letting exhausted ones
     /// match again.
     fn reset_static_mocks(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         state
             .mocks
@@ -195,13 +201,13 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_history(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         state.history.clear();
         tracing::trace!("Deleted request history");
     }
 
     pub(crate) fn verify(&self, requirements: &RequestRequirements) -> Option<ClosestMatch> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
 
         let non_matching_requests: Vec<&Arc<HttpMockRequest>> = state
             .history
@@ -225,7 +231,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn serve_mock(&self, req: &HttpMockRequest) -> Option<MockServerHttpResponse> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let req = Arc::new(req.clone());
 
@@ -321,6 +327,8 @@ fn get_request_mismatches(req: &Arc<HttpMockRequest>, mock_rr: &RequestRequireme
 
 #[cfg(test)]
 mod tests {
+    use std::panic::catch_unwind;
+
     use super::*;
     use crate::common::util::HttpMockBytes;
 
@@ -429,6 +437,20 @@ mod tests {
         manager.reset();
 
         assert_eq!(manager.read_mock(id).unwrap().call_counter, 0);
+        assert!(manager.serve_mock(&dummy_request()).is_some());
+    }
+
+    #[test]
+    fn panicking_matcher_leaves_the_state_usable() {
+        let manager = HttpMockStateManager::default();
+        let mut definition = limited_mock(None);
+        definition.request.is_true = Some(vec![Arc::new(|_| panic!("matcher failed"))]);
+        manager.add_mock(definition).unwrap();
+
+        catch_unwind(|| manager.serve_mock(&dummy_request()).is_some()).unwrap_err();
+
+        manager.reset();
+        manager.add_mock(limited_mock(None)).unwrap();
         assert!(manager.serve_mock(&dummy_request()).is_some());
     }
 
