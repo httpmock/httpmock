@@ -25,6 +25,9 @@
   a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
   header.
 
+- The variants `ResponseConstructionError`, `ConfigurationError`, `ServerError` and `Unknown` of
+  `server::Error` were removed, and so was `server::state::Error::Unknown`. Nothing returned them.
+
 ## Version 0.9.2
 
 ### Changes

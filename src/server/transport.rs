@@ -43,8 +43,6 @@ pub enum Error {
     LocalSocketAddrError(io::Error),
     #[error("cannot send reserved TCP address to test thread {0}")]
     PublishSocketAddrError(SocketAddr),
-    #[error("cannot create response: {0}")]
-    ResponseConstructionError(http::Error),
     #[error("buffering error: {0}")]
     BufferError(hyper::Error),
     #[error("HTTP error: {0}")]
@@ -53,16 +51,10 @@ pub enum Error {
     RouterError(#[from] handler::Error),
     #[error("HTTPS error: {0}")]
     TlsError(String),
-    #[error("Server configuration error: {0}")]
-    ConfigurationError(String),
     #[error("Server I/O error: {0}")]
     IOError(io::Error),
     #[error("Server error: {0}")]
-    ServerError(#[from] hyper::Error),
-    #[error("Server error: {0}")]
     ServerConnectionError(Box<dyn std::error::Error + Send + Sync>),
-    #[error("unknown data store error")]
-    Unknown,
 }
 
 #[cfg(feature = "https")]
