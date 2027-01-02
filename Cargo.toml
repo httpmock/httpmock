@@ -60,6 +60,8 @@ fallible_impl_from = "deny"
 filter_map_next = "deny"
 flat_map_option = "deny"
 fn_params_excessive_bools = "deny"
+# Users may await the public async API inside `tokio::spawn`.
+future_not_send = "deny"
 if_then_some_else_none = "deny"
 ignore_without_reason = "deny"
 implicit_clone = "deny"
