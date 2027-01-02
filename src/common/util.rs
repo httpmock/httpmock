@@ -324,10 +324,6 @@ pub fn title_case(s: &str) -> String {
     result
 }
 
-pub fn is_none_or_empty<T>(option: Option<&[T]>) -> bool {
-    option.is_none_or(<[T]>::is_empty)
-}
-
 pub fn read_file<P: AsRef<Path>>(absolute_resource_path: P) -> Result<Vec<u8>, String> {
     let buffer = std::fs::read(&absolute_resource_path).map_err(|e| e.to_string())?;
 
