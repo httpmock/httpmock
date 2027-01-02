@@ -10,7 +10,7 @@ use http::{
 use crate::{
     common::data::{ActiveForwardingRule, ActiveProxyRule, ForwardingRuleConfig, ProxyRuleConfig},
     prelude::HttpMockRequest,
-    server::state::{Error, HttpMockStateManager, request_matches},
+    server::state::{Error, HttpMockStateManager, parse_headers, request_matches},
 };
 
 #[derive(Default)]
@@ -53,21 +53,6 @@ fn parse_target(target: &str) -> Result<(Scheme, Authority), Error> {
     let authority = parts.authority.ok_or_else(|| invalid("it has no host"))?;
 
     Ok((scheme, authority))
-}
-
-/// Parses the headers a forwarding or proxy rule adds to requests.
-fn parse_headers(headers: &[(String, String)]) -> Result<Vec<(HeaderName, HeaderValue)>, Error> {
-    headers
-        .iter()
-        .map(|(name, value)| {
-            let header_name = name
-                .parse()
-                .map_err(|err| Error::ValidationError(format!("invalid header name '{name}': {err}")))?;
-            let header_value = HeaderValue::from_bytes(value.as_bytes())
-                .map_err(|err| Error::ValidationError(format!("invalid value for header '{name}': {err}")))?;
-            Ok((header_name, header_value))
-        })
-        .collect()
 }
 
 impl HttpMockStateManager {
@@ -188,22 +173,5 @@ impl HttpMockStateManager {
             .values()
             .find(|&rule| request_matches(req, &rule.active.config.request_requirements))
             .cloned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rule_headers_accept_non_ascii_values() {
-        let headers = parse_headers(&[("x-name".into(), "Jürgen".into())]).unwrap();
-
-        assert_eq!(headers[0].1.as_bytes(), "Jürgen".as_bytes());
-    }
-
-    #[test]
-    fn rule_headers_reject_control_characters() {
-        parse_headers(&[("x-name".into(), "a\nb".into())]).unwrap_err();
     }
 }

@@ -9,12 +9,21 @@ use std::{
     collections::BTreeMap,
     num::NonZero,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
+use bytes::Bytes;
+use http::{HeaderName, HeaderValue, Response, StatusCode};
 use thiserror::Error;
 
 use crate::{
-    common::data::{ActiveMock, ClosestMatch, Mismatch, MockDefinition, MockServerHttpResponse, RequestRequirements},
+    common::{
+        data::{
+            ActiveMock, ClosestMatch, Mismatch, MockDefinition, MockServerHttpResponse, RequestRequirements,
+            ResponseCallback,
+        },
+        util::HttpMockBytes,
+    },
     prelude::HttpMockRequest,
     server::{
         matchers,
@@ -36,6 +45,25 @@ pub enum Error {
     Unknown,
 }
 
+/// A mock with its response already parsed.
+pub(crate) struct ParsedMock {
+    active: ActiveMock,
+    response: MockResponse,
+}
+
+/// The response of a mock: the same one for every request, or computed by `respond_with`.
+#[derive(Clone)]
+pub(crate) enum MockResponse {
+    Fixed(Response<Bytes>),
+    Dynamic(ResponseCallback),
+}
+
+/// What [`HttpMockStateManager::serve_mock`] answers a matching request with.
+pub(crate) struct ServedMock {
+    pub delay: Option<Duration>,
+    pub response: MockResponse,
+}
+
 /// The default maximum number of requests retained in the server's history when
 /// no explicit limit is configured.
 pub(crate) const DEFAULT_HISTORY_LIMIT: usize = 100;
@@ -45,7 +73,7 @@ pub(crate) const DEFAULT_HISTORY_LIMIT: usize = 100;
 pub(crate) struct MockServerState {
     next_mock_id: usize,
     history_limit: usize,
-    pub mocks: BTreeMap<usize, ActiveMock>,
+    pub mocks: BTreeMap<usize, ParsedMock>,
     pub history: Vec<Arc<HttpMockRequest>>,
     #[cfg(feature = "proxy")]
     proxy: proxy::State,
@@ -111,11 +139,12 @@ impl HttpMockStateManager {
             .take()
             .map(validate_up_to_n_times)
             .transpose()?;
+        let response = parse_response(&definition.response)?;
 
         let mut state = self.state.lock().unwrap();
 
         let id = state.next_mock_id;
-        let active_mock = ActiveMock {
+        let active = ActiveMock {
             id,
             call_counter: 0,
             definition,
@@ -125,24 +154,30 @@ impl HttpMockStateManager {
 
         tracing::debug!("Adding new mock with ID={}", id);
 
-        state.mocks.insert(id, active_mock.clone());
+        state.mocks.insert(
+            id,
+            ParsedMock {
+                active: active.clone(),
+                response,
+            },
+        );
 
         state.next_mock_id += 1;
 
-        Ok(active_mock)
+        Ok(active)
     }
 
     pub(crate) fn read_mock(&self, id: usize) -> Option<ActiveMock> {
         let state = self.state.lock().unwrap();
 
-        state.mocks.get(&id).cloned()
+        state.mocks.get(&id).map(|mock| mock.active.clone())
     }
 
     pub(crate) fn delete_mock(&self, id: usize) -> Result<bool, Error> {
         let mut state = self.state.lock().unwrap();
 
         if let Some(m) = state.mocks.get(&id)
-            && m.is_static
+            && m.active.is_static
         {
             return Err(StaticMockError);
         }
@@ -163,13 +198,13 @@ impl HttpMockStateManager {
             return Ok(false);
         };
 
-        if mock.is_static {
+        if mock.active.is_static {
             return Err(StaticMockError);
         }
 
         tracing::debug!("Limiting mock with id={} to {} calls", id, count);
 
-        mock.up_to_n_times = Some(count);
+        mock.active.up_to_n_times = Some(count);
 
         Ok(true)
     }
@@ -177,7 +212,7 @@ impl HttpMockStateManager {
     pub(crate) fn delete_all_mocks(&self) {
         let mut state = self.state.lock().unwrap();
 
-        state.mocks.retain(|_, mock| mock.is_static);
+        state.mocks.retain(|_, mock| mock.active.is_static);
 
         tracing::trace!("Deleted all mocks");
     }
@@ -190,8 +225,8 @@ impl HttpMockStateManager {
         state
             .mocks
             .values_mut()
-            .filter(|mock| mock.is_static)
-            .for_each(|mock| mock.call_counter = 0);
+            .filter(|mock| mock.active.is_static)
+            .for_each(|mock| mock.active.call_counter = 0);
 
         tracing::trace!("Reset static mocks");
     }
@@ -226,7 +261,7 @@ impl HttpMockStateManager {
         })
     }
 
-    pub(crate) fn serve_mock(&self, req: &HttpMockRequest) -> Option<MockServerHttpResponse> {
+    pub(crate) fn serve_mock(&self, req: &HttpMockRequest) -> Option<ServedMock> {
         let mut state = self.state.lock().unwrap();
 
         let req = Arc::new(req.clone());
@@ -236,20 +271,24 @@ impl HttpMockStateManager {
         }
         state.history.push(req.clone());
 
-        let result = state
+        let matching_mock = state
             .mocks
-            .values()
-            .find(|&mock| !mock.is_exhausted() && request_matches(&req, &mock.definition.request));
+            .values_mut()
+            .find(|mock| !mock.active.is_exhausted() && request_matches(&req, &mock.active.definition.request));
 
-        let found_mock_id = result.map(|mock| mock.id);
+        if let Some(mock) = matching_mock {
+            tracing::debug!(
+                "Matched mock with id={} to the following request: {:#?}",
+                mock.active.id,
+                req
+            );
 
-        if let Some(found_id) = found_mock_id {
-            tracing::debug!("Matched mock with id={} to the following request: {:#?}", found_id, req);
+            mock.active.call_counter += 1;
 
-            let mock = state.mocks.get_mut(&found_id).unwrap();
-            mock.call_counter += 1;
-
-            return Some(mock.definition.response.clone());
+            return Some(ServedMock {
+                delay: mock.active.definition.response.delay.map(Duration::from_millis),
+                response: mock.response.clone(),
+            });
         }
 
         tracing::debug!("Could not match any mock to the following request: {:#?}", req);
@@ -278,6 +317,40 @@ fn validate_request_requirements(req: &RequestRequirements) -> Result<(), Error>
 
 fn validate_up_to_n_times(count: usize) -> Result<NonZero<usize>, Error> {
     NonZero::new(count).ok_or_else(|| ValidationError("up_to_n_times must be greater than 0".to_string()))
+}
+
+fn parse_response(response: &MockServerHttpResponse) -> Result<MockResponse, Error> {
+    if let Some(respond_with) = &response.respond_with {
+        return Ok(MockResponse::Dynamic(respond_with.clone()));
+    }
+
+    let body = response.body.as_ref().map(HttpMockBytes::to_bytes).unwrap_or_default();
+    let mut parsed = Response::new(body);
+
+    if let Some(status) = response.status {
+        *parsed.status_mut() = StatusCode::from_u16(status)
+            .map_err(|err| ValidationError(format!("invalid response status '{status}': {err}")))?;
+    }
+
+    let headers = parse_headers(response.headers.as_deref().unwrap_or_default())?;
+    parsed.headers_mut().extend(headers);
+
+    Ok(MockResponse::Fixed(parsed))
+}
+
+/// Parses the headers of a mocked response, or the ones a forwarding or proxy rule adds.
+fn parse_headers(headers: &[(String, String)]) -> Result<Vec<(HeaderName, HeaderValue)>, Error> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let header_name = name
+                .parse()
+                .map_err(|err| ValidationError(format!("invalid header name '{name}': {err}")))?;
+            let header_value = HeaderValue::from_bytes(value.as_bytes())
+                .map_err(|err| ValidationError(format!("invalid value for header '{name}': {err}")))?;
+            Ok((header_name, header_value))
+        })
+        .collect()
 }
 
 fn request_matches(req: &HttpMockRequest, request_requirements: &RequestRequirements) -> bool {
@@ -324,7 +397,6 @@ fn get_request_mismatches(req: &Arc<HttpMockRequest>, mock_rr: &RequestRequireme
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::util::HttpMockBytes;
 
     fn dummy_request() -> HttpMockRequest {
         HttpMockRequest::new(
@@ -333,7 +405,7 @@ mod tests {
             "GET".to_string(),
             Vec::new(),
             "HTTP/1.1".to_string(),
-            HttpMockBytes::from(bytes::Bytes::new()),
+            HttpMockBytes::from(Bytes::new()),
         )
     }
 
@@ -460,6 +532,33 @@ mod tests {
         assert_eq!(mock.up_to_n_times.map(NonZero::get), Some(1));
         assert_eq!(mock.call_counter, 1);
         assert!(mock.is_exhausted());
+    }
+
+    #[test]
+    fn invalid_responses_are_rejected() {
+        let invalid = [
+            (Some(1000), None),
+            (Some(99), None),
+            (None, Some(("bad name", "value"))),
+            (None, Some(("x-name", "a\nb"))),
+        ];
+
+        for (status, header) in invalid {
+            let manager = HttpMockStateManager::default();
+            let mut definition = limited_mock(None);
+            definition.response.status = status;
+            definition.response.headers = header.map(|(name, value)| vec![(name.into(), value.into())]);
+
+            assert!(matches!(manager.add_mock(definition), Err(ValidationError(_))));
+            assert!(manager.serve_mock(&dummy_request()).is_none());
+        }
+    }
+
+    #[test]
+    fn non_ascii_header_values_are_accepted() {
+        let headers = parse_headers(&[("x-name".into(), "Jürgen".into())]).unwrap();
+
+        assert_eq!(headers[0].1.as_bytes(), "Jürgen".as_bytes());
     }
 
     #[test]

@@ -37,13 +37,14 @@ use crate::{
         data,
         data::{Error as DataError, ErrorResponse, MockDefinition, RequestRequirements, UpToNTimesConfig},
     },
-    prelude::{HttpMockRequest, HttpMockResponse},
+    prelude::HttpMockRequest,
     server::{
         handler::Error::{
             InvalidParamFormat, MissingParam, RequestBodyDeserialization, RequestConversion, ResponseBodyConstruction,
             ResponseBodySerialization, ResponseDataConversion,
         },
         state,
+        state::MockResponse,
     },
 };
 #[cfg(feature = "proxy")]
@@ -385,7 +386,7 @@ impl Handler {
 
     /// Matches the request against the mocks and builds the reply, a 404 when none matched.
     fn mock_reply(&self, req: &HttpMockRequest) -> Result<Reply, Error> {
-        let Some(definition) = self.state.serve_mock(req) else {
+        let Some(mock) = self.state.serve_mock(req) else {
             return Ok(Reply::Mock {
                 delay: None,
                 response: response(
@@ -395,21 +396,15 @@ impl Handler {
             });
         };
 
-        let delay = definition.delay.map(Duration::from_millis);
+        let response = match mock.response {
+            MockResponse::Fixed(response) => response,
+            MockResponse::Dynamic(respond_with) => respond_with(req).try_into().map_err(ResponseDataConversion)?,
+        };
 
-        // Resolve dynamic vs. static response into HttpMockResponse
-        let resp_def: HttpMockResponse = definition
-            .respond_with
-            .map(|f| f(req))
-            .unwrap_or_else(|| HttpMockResponse {
-                status: definition.status.or(Some(StatusCode::OK.as_u16())),
-                headers: definition.headers,
-                body: definition.body,
-            });
-
-        let response: Response<Bytes> = resp_def.try_into().map_err(ResponseDataConversion)?;
-
-        Ok(Reply::Mock { delay, response })
+        Ok(Reply::Mock {
+            delay: mock.delay,
+            response,
+        })
     }
 }
 

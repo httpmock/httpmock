@@ -42,6 +42,22 @@ fn non_ascii_response_header_test() {
 }
 
 #[test]
+#[should_panic(expected = "invalid header name 'not a header name'")]
+fn mock_with_an_invalid_response_header_panics() {
+    MockServer::start().mock(|_, then| {
+        then.header("not a header name", "1");
+    });
+}
+
+#[test]
+#[should_panic(expected = "invalid response status '1000'")]
+fn mock_with_an_invalid_response_status_panics() {
+    MockServer::start().mock(|_, then| {
+        then.status(1000);
+    });
+}
+
+#[test]
 fn headers_test_header_count_regex() {
     // Arrange
     let server = MockServer::start();

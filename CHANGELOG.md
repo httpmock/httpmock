@@ -10,6 +10,10 @@
   invalid header names and values. A target without a scheme, like `localhost:8080`, still uses
   `http` ([#260](https://github.com/httpmock/httpmock/pull/260)).
 
+- `MockServer::mock` and its async variant now panic when the response has an invalid status, header
+  name or header value, instead of the matching requests getting a 500. Mock files and recordings
+  with such a response are rejected when they are loaded.
+
 - `QUERY` requests can now be matched. `Method` has the new `QUERY` variant and is now
   `#[non_exhaustive]`, so a `match` on it needs a wildcard arm, and methods added later
   won't break matches again ([#358](https://github.com/httpmock/httpmock/pull/358)).
