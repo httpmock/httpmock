@@ -1,10 +1,10 @@
 use std::{future::pending, io, net::SocketAddr, pin::Pin, sync::Arc, time::Instant};
 
-use http::{Request, StatusCode};
+use http::{Request, StatusCode, Version, header::CONTENT_LENGTH};
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
 use hyper::{
     Method, Response,
-    body::{Bytes, Incoming},
+    body::{Body, Bytes, Incoming},
     service::service_fn,
 };
 use hyper_util::rt::tokio::TokioIo;
@@ -262,10 +262,17 @@ impl HttpMockServer {
             .print_access_log
             .then(|| (req.method().clone(), req.uri().clone()));
 
-        let resp = match self.handle(req).await {
+        let is_http2 = req.version() == Version::HTTP_2;
+        let is_head = req.method() == Method::HEAD;
+
+        let mut resp = match self.handle(req).await {
             Ok(finished) => Ok(to_service_response(finished.into_response())),
             Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, err),
         };
+
+        if is_http2 && let Ok(resp) = &mut resp {
+            remove_forbidden_body(resp, is_head);
+        }
 
         // print access log if enabled
         if let Some((method, uri)) = access_log_req_data
@@ -455,6 +462,21 @@ fn error_response(
 fn to_service_response(response: Response<Bytes>) -> Response<BoxBody<Bytes, hyper::Error>> {
     let (parts, body) = response.into_parts();
     Response::from_parts(parts, full(body))
+}
+
+/// Removes the body of a response that must not have one. Hyper does this itself over HTTP/1, but
+/// not over HTTP/2.
+fn remove_forbidden_body(response: &mut Response<BoxBody<Bytes, hyper::Error>>, is_head: bool) {
+    let has_bodyless_status = matches!(response.status(), StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+    if !(is_head || has_bodyless_status) || response.body().is_end_stream() {
+        return;
+    }
+
+    // A `HEAD` response still tells how long the body would be.
+    if !has_bodyless_status && let Some(len) = response.body().size_hint().exact() {
+        response.headers_mut().entry(CONTENT_LENGTH).or_insert(len.into());
+    }
+    *response.body_mut() = empty();
 }
 
 #[cfg(feature = "http2")]
