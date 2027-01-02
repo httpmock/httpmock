@@ -176,7 +176,7 @@ impl HttpMockRequest {
         let mut header_map: http::HeaderMap<http::HeaderValue> = http::HeaderMap::new();
         for (key, value) in &self.headers {
             let header_name = http::HeaderName::from_bytes(key.as_bytes()).unwrap();
-            let header_value = http::HeaderValue::from_str(value).unwrap();
+            let header_value = http::HeaderValue::from_bytes(value.as_bytes()).unwrap();
 
             header_map.append(header_name, header_value);
         }
@@ -265,13 +265,14 @@ fn version_name(version: http::Version) -> String {
         .map_or_else(|| format!("{version:?}"), |(_, name)| name.to_string())
 }
 
-fn http_headers_to_vec<T>(req: &http::Request<T>) -> Result<Vec<(String, String)>, Error> {
+// Header values can be any bytes, but are kept as strings. Bytes that aren't valid UTF-8, like
+// Latin-1, are replaced, so that such a request still reaches the mocks.
+fn http_headers_to_vec<T>(req: &http::Request<T>) -> Vec<(String, String)> {
     req.headers()
         .iter()
         .map(|(name, value)| {
-            // Attempt to convert the HeaderValue to a &str, returning an error if it fails.
-            let value_str = value.to_str().map_err(|e| Error::RequestConversion(e.to_string()))?;
-            Ok((name.as_str().to_string(), value_str.to_string()))
+            let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            (name.as_str().to_string(), value)
         })
         .collect()
 }
@@ -294,7 +295,7 @@ where
     type Error = Error;
 
     fn try_from(value: &http::Request<B>) -> Result<Self, Self::Error> {
-        let headers = http_headers_to_vec(value)?;
+        let headers = http_headers_to_vec(value);
 
         let body = value.body().clone().into();
 
@@ -315,7 +316,7 @@ where
 {
     fn from(req: http::Request<B>) -> Self {
         let scheme = request_scheme(&req);
-        let headers = http_headers_to_vec(&req).expect("invalid headers in http::Request");
+        let headers = http_headers_to_vec(&req);
         let (parts, body) = req.into_parts();
 
         HttpMockRequest::new(
@@ -560,6 +561,18 @@ mod http_body_conversion_tests {
 
         let request: HttpMockRequest = http::Request::builder().uri("/path").body(Vec::new()).unwrap().into();
         assert_eq!(request.scheme(), "http");
+    }
+
+    #[test]
+    fn non_ascii_request_header_values_are_kept() {
+        let request: HttpMockRequest = http::Request::builder()
+            .header("x-name", "Jürgen".as_bytes())
+            .body(Vec::new())
+            .unwrap()
+            .into();
+
+        assert_eq!(request.headers_vec(), &[("x-name".to_string(), "Jürgen".to_string())]);
+        assert_eq!(request.headers()["x-name"], "Jürgen".as_bytes());
     }
 
     #[test]

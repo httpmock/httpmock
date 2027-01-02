@@ -828,6 +828,8 @@ mod tests {
 
     #[cfg(feature = "record")]
     mod record {
+        use http::HeaderValue;
+
         use super::*;
         use crate::common::data::RecordingRuleConfig;
 
@@ -857,6 +859,32 @@ mod tests {
             assert!(yaml.contains("path: /recorded"), "{yaml}");
             assert!(yaml.contains("status: 201"), "{yaml}");
             assert!(yaml.contains("delay: 40"), "{yaml}");
+        }
+
+        #[test]
+        fn recorded_request_header_can_be_non_ascii() {
+            let handler = handler();
+            let recording = handler.state.create_recording(RecordingRuleConfig {
+                request_requirements: RequestRequirements::default(),
+                record_headers: vec!["x-name".to_string()],
+                record_response_delays: false,
+                record_response_headers: Vec::new(),
+            });
+            let mut req = request("GET", "http://localhost/recorded");
+            req.headers_mut()
+                .insert("x-name", HeaderValue::from_bytes("Jürgen".as_bytes()).unwrap());
+
+            let Action::Serve { reply, pending } = handler.handle(req).unwrap() else {
+                panic!("expected a served request");
+            };
+            let Reply::Mock { response, .. } = reply else {
+                panic!("expected a mock reply");
+            };
+            handler.finish(pending, Duration::ZERO, response).unwrap();
+
+            let yaml = handler.state.export_recording(recording.id).unwrap().unwrap();
+            let yaml = std::str::from_utf8(&yaml).unwrap();
+            assert!(yaml.contains("Jürgen"), "{yaml}");
         }
 
         #[test]
