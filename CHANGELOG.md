@@ -25,6 +25,16 @@
   a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
   header.
 
+- `HttpMockResponse` now wraps an `http::Response`
+  ([#274](https://github.com/httpmock/httpmock/pull/274)). The `status`, `headers` and `body` fields
+  are now methods that return a `StatusCode`, a `&HeaderMap` and a `&[u8]`, and the type no longer
+  implements `Serialize` and `Deserialize`. Its builder panics on an invalid status, header name or
+  header value, instead of the request getting a 500 later. The status is 200 if none is set.
+
+- Converting between `HttpMockResponse` and `http::Response` can no longer fail, so
+  `to_http_response` returns the response directly. Calls to `try_from` still compile
+  ([#274](https://github.com/httpmock/httpmock/pull/274)).
+
 ## Version 0.9.2
 
 ### Changes
