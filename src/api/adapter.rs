@@ -42,17 +42,13 @@ pub(super) enum ServerAdapter {
 macro_rules! dispatch {
     ($self:ident.$method:ident($($arg:expr),*)) => {
         match $self {
-            ServerAdapter::Local(adapter) => adapter.$method($($arg),*),
+            ServerAdapter::Local(adapter) => adapter.$method($($arg),*).await,
             #[cfg(feature = "remote")]
             ServerAdapter::Remote(adapter) => adapter.$method($($arg),*).await,
         }
     };
 }
 
-#[cfg_attr(
-    not(feature = "remote"),
-    expect(clippy::unused_async, reason = "only the remote adapter awaits")
-)]
 impl ServerAdapter {
     pub(super) fn host(&self) -> String {
         self.address().ip().to_string()

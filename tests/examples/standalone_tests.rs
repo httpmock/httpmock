@@ -142,3 +142,24 @@ fn binary_body_standalone_test() {
 
     assert_eq!(buf, binary_content.to_vec());
 }
+
+#[cfg(feature = "remote")]
+#[test]
+#[should_panic(expected = "0 of 1 expected requests matched the mock specification")]
+fn failed_assertion_on_remote_server_shows_closest_request() {
+    use httpmock::MockServer;
+    use reqwest::blocking::get;
+
+    use crate::with_standalone_server;
+
+    with_standalone_server();
+    let server = MockServer::connect_from_env();
+    let mock = server.mock(|when, then| {
+        when.path("/expected");
+        then.status(200);
+    });
+
+    get(server.url("/other")).unwrap();
+
+    mock.assert();
+}

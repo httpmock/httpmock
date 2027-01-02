@@ -144,9 +144,7 @@ impl RemoteMockServerAdapter {
 
         Ok((response.status(), response.body().clone()))
     }
-}
 
-impl RemoteMockServerAdapter {
     pub(super) async fn reset(&self) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,

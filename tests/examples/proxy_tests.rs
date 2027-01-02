@@ -71,3 +71,30 @@ fn absolute_origin_form_test() {
     let response = client.get("https://google.com/").send().unwrap();
     assert_eq!(response.status(), 301);
 }
+
+#[test]
+fn proxy_rule_on_remote_server_test() {
+    let target = MockServer::start();
+    target.mock(|when, then| {
+        when.path("/proxied");
+        then.status(202);
+    });
+
+    crate::with_standalone_server();
+    let server = MockServer::connect("localhost:5050");
+    let mut rule = server.proxy(|rule| {
+        rule.filter(|when| {
+            when.host(target.host()).port(target.port());
+        });
+    });
+
+    let client = Client::builder()
+        .proxy(reqwest::Proxy::all(server.base_url()).unwrap())
+        .build()
+        .unwrap();
+    let status = || client.get(target.url("/proxied")).send().unwrap().status();
+
+    assert_eq!(status(), 202);
+    rule.delete();
+    assert_eq!(status(), 404);
+}
