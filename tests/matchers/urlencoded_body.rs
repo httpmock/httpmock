@@ -27,7 +27,6 @@ fn form_urlencoded_tuple_not() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_exists() {
     for (idx, data) in generate_data().attribute_exists.iter().enumerate() {
         run_test(
@@ -40,7 +39,6 @@ fn form_urlencoded_tuple_exists() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_missing() {
     for (idx, data) in generate_data().attribute_missing.iter().enumerate() {
         run_test(
@@ -53,7 +51,6 @@ fn form_urlencoded_tuple_missing() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_includes() {
     for (idx, data) in generate_data().attribute_includes.iter().enumerate() {
         run_test(
@@ -66,7 +63,6 @@ fn form_urlencoded_tuple_includes() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_excludes() {
     for (idx, data) in generate_data().attribute_excludes.iter().enumerate() {
         run_test(
@@ -79,7 +75,6 @@ fn form_urlencoded_tuple_excludes() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_prefix() {
     for (idx, data) in generate_data().attribute_prefix.iter().enumerate() {
         run_test(
@@ -92,7 +87,6 @@ fn form_urlencoded_tuple_prefix() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_suffix() {
     for (idx, data) in generate_data().attribute_suffix.iter().enumerate() {
         run_test(
@@ -105,7 +99,6 @@ fn form_urlencoded_tuple_suffix() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_prefix_not() {
     for (idx, data) in generate_data().attribute_prefix_not.iter().enumerate() {
         run_test(
@@ -118,7 +111,6 @@ fn form_urlencoded_tuple_prefix_not() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_suffix_not() {
     for (idx, data) in generate_data().attribute_suffix_not.iter().enumerate() {
         run_test(
@@ -131,7 +123,6 @@ fn form_urlencoded_tuple_suffix_not() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_matches() {
     for (idx, data) in generate_data().attribute_matches.iter().enumerate() {
         run_test(
@@ -144,7 +135,6 @@ fn form_urlencoded_tuple_matches() {
 }
 
 #[test]
-
 fn form_urlencoded_tuple_count() {
     for (idx, data) in generate_data().attribute_count.iter().enumerate() {
         run_test(
