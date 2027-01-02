@@ -13,85 +13,26 @@ use crate::common::data::{ActiveRecording, RecordingRuleConfig};
 pub(super) mod local;
 
 #[derive(Error, Debug)]
-pub(super) enum ServerAdapterError {
+pub(super) enum Error {
     #[error("mock with ID {0} not found")]
     MockNotFound(usize),
     #[cfg(feature = "remote")]
     #[error("invalid mock definition: {0}")]
-    InvalidMockDefinitionError(String),
+    InvalidMockDefinition(String),
     #[cfg(feature = "remote")]
     #[error("cannot serialize JSON: {0}")]
-    JsonSerializationError(serde_json::error::Error),
+    JsonSerialization(serde_json::error::Error),
     #[cfg(feature = "remote")]
     #[error("cannot deserialize JSON: {0}")]
-    JsonDeserializationError(serde_json::error::Error),
+    JsonDeserialization(serde_json::error::Error),
     #[error("adapter error: {0}")]
-    UpstreamError(String),
+    Upstream(String),
 }
 
 #[cfg(feature = "remote")]
 pub(super) mod remote;
 
-// The futures are `+ Send` because users may await the public async API inside `tokio::spawn`,
-// and spelling the bound out here makes the compiler check it at each impl.
-pub(super) trait MockServerAdapter {
-    fn host(&self) -> String;
-    fn port(&self) -> u16;
-    fn address(&self) -> &SocketAddr;
-
-    fn reset(&self) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-
-    fn create_mock(&self, mock: &MockDefinition)
-    -> impl Future<Output = Result<ActiveMock, ServerAdapterError>> + Send;
-    fn fetch_mock(&self, mock_id: usize) -> impl Future<Output = Result<ActiveMock, ServerAdapterError>> + Send;
-    fn delete_mock(&self, mock_id: usize) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-    fn set_up_to_n_times(
-        &self,
-        mock_id: usize,
-        count: usize,
-    ) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-
-    fn verify(
-        &self,
-        rr: &RequestRequirements,
-    ) -> impl Future<Output = Result<Option<ClosestMatch>, ServerAdapterError>> + Send;
-
-    #[cfg(feature = "proxy")]
-    fn create_forwarding_rule(
-        &self,
-        config: ForwardingRuleConfig,
-    ) -> impl Future<Output = Result<ActiveForwardingRule, ServerAdapterError>> + Send;
-    #[cfg(feature = "proxy")]
-    fn delete_forwarding_rule(&self, mock_id: usize) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-
-    #[cfg(feature = "proxy")]
-    fn create_proxy_rule(
-        &self,
-        config: ProxyRuleConfig,
-    ) -> impl Future<Output = Result<ActiveProxyRule, ServerAdapterError>> + Send;
-    #[cfg(feature = "proxy")]
-    fn delete_proxy_rule(&self, mock_id: usize) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-
-    #[cfg(feature = "record")]
-    fn create_recording(
-        &self,
-        mock: RecordingRuleConfig,
-    ) -> impl Future<Output = Result<ActiveRecording, ServerAdapterError>> + Send;
-    #[cfg(feature = "record")]
-    fn delete_recording(&self, id: usize) -> impl Future<Output = Result<(), ServerAdapterError>> + Send;
-
-    #[cfg(feature = "record")]
-    fn export_recording(&self, id: usize) -> impl Future<Output = Result<Option<Bytes>, ServerAdapterError>> + Send;
-
-    #[cfg(feature = "record")]
-    fn create_mocks_from_recording(
-        &self,
-        recording_file_content: &str,
-    ) -> impl Future<Output = Result<Vec<usize>, ServerAdapterError>> + Send;
-}
-
-// `MockServer` isn't generic and the trait's `impl Future` methods aren't dyn-compatible,
-// so a `MockServer` holds its adapter as this enum instead of a `dyn MockServerAdapter`.
+/// Where a `MockServer` keeps its mocks: in this process or on a standalone server.
 pub(super) enum ServerAdapter {
     Local(local::LocalMockServerAdapter),
     #[cfg(feature = "remote")]
@@ -99,101 +40,100 @@ pub(super) enum ServerAdapter {
 }
 
 macro_rules! dispatch {
-    ($self:ident, $adapter:ident => $call:expr) => {
+    ($self:ident.$method:ident($($arg:expr),*)) => {
         match $self {
-            ServerAdapter::Local($adapter) => $call,
+            ServerAdapter::Local(adapter) => adapter.$method($($arg),*),
             #[cfg(feature = "remote")]
-            ServerAdapter::Remote($adapter) => $call,
+            ServerAdapter::Remote(adapter) => adapter.$method($($arg),*).await,
         }
     };
 }
 
+#[cfg_attr(
+    not(feature = "remote"),
+    expect(clippy::unused_async, reason = "only the remote adapter awaits")
+)]
 impl ServerAdapter {
     pub(super) fn host(&self) -> String {
-        dispatch!(self, adapter => adapter.host())
+        self.address().ip().to_string()
     }
 
     pub(super) fn port(&self) -> u16 {
-        dispatch!(self, adapter => adapter.port())
+        self.address().port()
     }
 
     pub(super) fn address(&self) -> &SocketAddr {
-        dispatch!(self, adapter => adapter.address())
+        match self {
+            ServerAdapter::Local(adapter) => &adapter.addr,
+            #[cfg(feature = "remote")]
+            ServerAdapter::Remote(adapter) => &adapter.addr,
+        }
     }
 
-    pub(super) async fn reset(&self) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.reset().await)
+    pub(super) async fn reset(&self) -> Result<(), Error> {
+        dispatch!(self.reset())
     }
 
-    pub(super) async fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.create_mock(mock).await)
+    pub(super) async fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, Error> {
+        dispatch!(self.create_mock(mock))
     }
 
-    pub(super) async fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.fetch_mock(mock_id).await)
+    pub(super) async fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, Error> {
+        dispatch!(self.fetch_mock(mock_id))
     }
 
-    pub(super) async fn delete_mock(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.delete_mock(mock_id).await)
+    pub(super) async fn delete_mock(&self, mock_id: usize) -> Result<(), Error> {
+        dispatch!(self.delete_mock(mock_id))
     }
 
-    pub(super) async fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.set_up_to_n_times(mock_id, count).await)
+    pub(super) async fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), Error> {
+        dispatch!(self.set_up_to_n_times(mock_id, count))
     }
 
-    pub(super) async fn verify(&self, rr: &RequestRequirements) -> Result<Option<ClosestMatch>, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.verify(rr).await)
+    pub(super) async fn verify(&self, rr: &RequestRequirements) -> Result<Option<ClosestMatch>, Error> {
+        dispatch!(self.verify(rr))
     }
 
     #[cfg(feature = "proxy")]
     pub(super) async fn create_forwarding_rule(
         &self,
         config: ForwardingRuleConfig,
-    ) -> Result<ActiveForwardingRule, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.create_forwarding_rule(config).await)
+    ) -> Result<ActiveForwardingRule, Error> {
+        dispatch!(self.create_forwarding_rule(config))
     }
 
     #[cfg(feature = "proxy")]
-    pub(super) async fn delete_forwarding_rule(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.delete_forwarding_rule(mock_id).await)
+    pub(super) async fn delete_forwarding_rule(&self, mock_id: usize) -> Result<(), Error> {
+        dispatch!(self.delete_forwarding_rule(mock_id))
     }
 
     #[cfg(feature = "proxy")]
-    pub(super) async fn create_proxy_rule(
-        &self,
-        config: ProxyRuleConfig,
-    ) -> Result<ActiveProxyRule, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.create_proxy_rule(config).await)
+    pub(super) async fn create_proxy_rule(&self, config: ProxyRuleConfig) -> Result<ActiveProxyRule, Error> {
+        dispatch!(self.create_proxy_rule(config))
     }
 
     #[cfg(feature = "proxy")]
-    pub(super) async fn delete_proxy_rule(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.delete_proxy_rule(mock_id).await)
+    pub(super) async fn delete_proxy_rule(&self, mock_id: usize) -> Result<(), Error> {
+        dispatch!(self.delete_proxy_rule(mock_id))
     }
 
     #[cfg(feature = "record")]
-    pub(super) async fn create_recording(
-        &self,
-        mock: RecordingRuleConfig,
-    ) -> Result<ActiveRecording, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.create_recording(mock).await)
+    pub(super) async fn create_recording(&self, mock: RecordingRuleConfig) -> Result<ActiveRecording, Error> {
+        dispatch!(self.create_recording(mock))
     }
 
     #[cfg(feature = "record")]
-    pub(super) async fn delete_recording(&self, id: usize) -> Result<(), ServerAdapterError> {
-        dispatch!(self, adapter => adapter.delete_recording(id).await)
+    pub(super) async fn delete_recording(&self, id: usize) -> Result<(), Error> {
+        dispatch!(self.delete_recording(id))
     }
 
     #[cfg(feature = "record")]
-    pub(super) async fn export_recording(&self, id: usize) -> Result<Option<Bytes>, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.export_recording(id).await)
+    pub(super) async fn export_recording(&self, id: usize) -> Result<Option<Bytes>, Error> {
+        dispatch!(self.export_recording(id))
     }
 
     #[cfg(feature = "record")]
-    pub(super) async fn create_mocks_from_recording(
-        &self,
-        recording_file_content: &str,
-    ) -> Result<Vec<usize>, ServerAdapterError> {
-        dispatch!(self, adapter => adapter.create_mocks_from_recording(recording_file_content).await)
+    pub(super) async fn create_mocks_from_recording(&self, recording_file_content: &str) -> Result<Vec<usize>, Error> {
+        dispatch!(self.create_mocks_from_recording(recording_file_content))
     }
 }

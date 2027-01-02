@@ -22,7 +22,7 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 
 #[cfg(feature = "proxy")]
-use crate::common::http::HttpMockHttpClient;
+use crate::common::http_client;
 #[cfg(feature = "https")]
 use crate::common::util::crypto_provider;
 use crate::{
@@ -87,7 +87,7 @@ pub struct HttpMockServer {
     handler: handler::Handler,
     config: MockServerConfig,
     #[cfg(feature = "proxy")]
-    http_client: Arc<HttpMockHttpClient>,
+    http_client: Arc<http_client::Client>,
 }
 
 impl HttpMockServer {
@@ -100,7 +100,7 @@ impl HttpMockServer {
     pub(crate) fn new(
         handler: handler::Handler,
         config: MockServerConfig,
-        #[cfg(feature = "proxy")] http_client: Arc<HttpMockHttpClient>,
+        #[cfg(feature = "proxy")] http_client: Arc<http_client::Client>,
     ) -> Self {
         HttpMockServer {
             handler,

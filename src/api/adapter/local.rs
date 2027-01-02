@@ -8,10 +8,7 @@ use crate::common::data::{ActiveRecording, RecordingRuleConfig};
 use bytes::Bytes;
 
 use crate::{
-    api::adapter::{
-        MockServerAdapter, ServerAdapterError,
-        ServerAdapterError::{MockNotFound, UpstreamError},
-    },
+    api::adapter::Error,
     common::data::{ActiveMock, ClosestMatch, MockDefinition, RequestRequirements},
     server::state,
 };
@@ -30,113 +27,99 @@ impl LocalMockServerAdapter {
     }
 }
 
-impl MockServerAdapter for LocalMockServerAdapter {
-    fn host(&self) -> String {
-        self.addr.ip().to_string()
-    }
-
-    fn port(&self) -> u16 {
-        self.addr.port()
-    }
-
-    fn address(&self) -> &SocketAddr {
-        &self.addr
-    }
-
-    async fn reset(&self) -> Result<(), ServerAdapterError> {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signatures as the remote adapter, so `dispatch!` works for both"
+)]
+impl LocalMockServerAdapter {
+    pub(super) fn reset(&self) -> Result<(), Error> {
         self.state.reset();
         Ok(())
     }
 
-    async fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, ServerAdapterError> {
+    pub(super) fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, Error> {
         let active_mock = self
             .state
             .add_mock(mock.clone())
-            .map_err(|e| UpstreamError(e.to_string()))?;
+            .map_err(|e| Error::Upstream(e.to_string()))?;
         Ok(active_mock)
     }
 
-    async fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, ServerAdapterError> {
-        let mock = self.state.read_mock(mock_id).ok_or(MockNotFound(mock_id))?;
+    pub(super) fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, Error> {
+        let mock = self.state.read_mock(mock_id).ok_or(Error::MockNotFound(mock_id))?;
         Ok(mock)
     }
 
-    async fn delete_mock(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) fn delete_mock(&self, mock_id: usize) -> Result<(), Error> {
         self.state
             .delete_mock(mock_id)
-            .map_err(|e| UpstreamError(format!("Cannot delete mock: {e:?}")))?;
+            .map_err(|e| Error::Upstream(format!("Cannot delete mock: {e:?}")))?;
         Ok(())
     }
 
-    async fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), ServerAdapterError> {
+    pub(super) fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), Error> {
         let updated = self
             .state
             .set_up_to_n_times(mock_id, count)
-            .map_err(|e| UpstreamError(e.to_string()))?;
+            .map_err(|e| Error::Upstream(e.to_string()))?;
         if !updated {
-            return Err(MockNotFound(mock_id));
+            return Err(Error::MockNotFound(mock_id));
         }
         Ok(())
     }
 
-    async fn verify(&self, mock_rr: &RequestRequirements) -> Result<Option<ClosestMatch>, ServerAdapterError> {
+    pub(super) fn verify(&self, mock_rr: &RequestRequirements) -> Result<Option<ClosestMatch>, Error> {
         Ok(self.state.verify(mock_rr))
     }
 
     #[cfg(feature = "proxy")]
-    async fn create_forwarding_rule(
-        &self,
-        config: ForwardingRuleConfig,
-    ) -> Result<ActiveForwardingRule, ServerAdapterError> {
+    pub(super) fn create_forwarding_rule(&self, config: ForwardingRuleConfig) -> Result<ActiveForwardingRule, Error> {
         self.state
             .create_forwarding_rule(config)
-            .map_err(|err| UpstreamError(err.to_string()))
+            .map_err(|err| Error::Upstream(err.to_string()))
     }
 
     #[cfg(feature = "proxy")]
-    async fn delete_forwarding_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) fn delete_forwarding_rule(&self, id: usize) -> Result<(), Error> {
         self.state.delete_forwarding_rule(id);
         Ok(())
     }
 
     #[cfg(feature = "proxy")]
-    async fn create_proxy_rule(&self, config: ProxyRuleConfig) -> Result<ActiveProxyRule, ServerAdapterError> {
+    pub(super) fn create_proxy_rule(&self, config: ProxyRuleConfig) -> Result<ActiveProxyRule, Error> {
         self.state
             .create_proxy_rule(config)
-            .map_err(|err| UpstreamError(err.to_string()))
+            .map_err(|err| Error::Upstream(err.to_string()))
     }
 
     #[cfg(feature = "proxy")]
-    async fn delete_proxy_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) fn delete_proxy_rule(&self, id: usize) -> Result<(), Error> {
         self.state.delete_proxy_rule(id);
         Ok(())
     }
 
     #[cfg(feature = "record")]
-    async fn create_recording(&self, config: RecordingRuleConfig) -> Result<ActiveRecording, ServerAdapterError> {
+    pub(super) fn create_recording(&self, config: RecordingRuleConfig) -> Result<ActiveRecording, Error> {
         Ok(self.state.create_recording(config))
     }
 
     #[cfg(feature = "record")]
-    async fn delete_recording(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) fn delete_recording(&self, id: usize) -> Result<(), Error> {
         self.state.delete_recording(id);
         Ok(())
     }
 
     #[cfg(feature = "record")]
-    async fn export_recording(&self, id: usize) -> Result<Option<Bytes>, ServerAdapterError> {
+    pub(super) fn export_recording(&self, id: usize) -> Result<Option<Bytes>, Error> {
         self.state
             .export_recording(id)
-            .map_err(|err| UpstreamError(err.to_string()))
+            .map_err(|err| Error::Upstream(err.to_string()))
     }
 
     #[cfg(feature = "record")]
-    async fn create_mocks_from_recording(
-        &self,
-        recording_file_content: &str,
-    ) -> Result<Vec<usize>, ServerAdapterError> {
+    pub(super) fn create_mocks_from_recording(&self, recording_file_content: &str) -> Result<Vec<usize>, Error> {
         self.state
             .load_mocks_from_recording(recording_file_content)
-            .map_err(|err| UpstreamError(err.to_string()))
+            .map_err(|err| Error::Upstream(err.to_string()))
     }
 }

@@ -6,7 +6,7 @@ use http_body_util::{BodyExt, Full};
 #[cfg(feature = "proxy")]
 use hyper_rustls::HttpsConnector;
 use hyper_util::{
-    client::legacy::{Client, connect::HttpConnector},
+    client::legacy::{self, connect::HttpConnector},
     rt::TokioExecutor,
 };
 use thiserror::Error;
@@ -20,20 +20,20 @@ pub enum Error {
     #[error("cannot read response body: {0}")]
     ResponseBodyRead(#[from] hyper::Error),
     #[error("cannot send request: {0}")]
-    RequestSend(#[from] hyper_util::client::legacy::Error),
+    RequestSend(#[from] legacy::Error),
     #[error("runtime error: {0}")]
     TaskJoin(#[from] tokio::task::JoinError),
 }
 
-pub(crate) struct HttpMockHttpClient {
+pub(crate) struct Client {
     runtime: Option<Arc<Runtime>>,
     #[cfg(feature = "proxy")]
-    client: Arc<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>,
+    client: Arc<legacy::Client<HttpsConnector<HttpConnector>, Full<Bytes>>>,
     #[cfg(not(feature = "proxy"))]
-    client: Arc<Client<HttpConnector, Full<Bytes>>>,
+    client: Arc<legacy::Client<HttpConnector, Full<Bytes>>>,
 }
 
-impl HttpMockHttpClient {
+impl Client {
     #[cfg(feature = "proxy")]
     pub(crate) fn new(runtime: Option<Arc<Runtime>>) -> Self {
         let builder = hyper_rustls::HttpsConnectorBuilder::new()
@@ -49,7 +49,7 @@ impl HttpMockHttpClient {
 
         Self {
             runtime,
-            client: Arc::new(Client::builder(TokioExecutor::new()).build(https_connector)),
+            client: Arc::new(legacy::Client::builder(TokioExecutor::new()).build(https_connector)),
         }
     }
 
@@ -57,12 +57,12 @@ impl HttpMockHttpClient {
     pub(crate) fn new(runtime: Option<Arc<Runtime>>) -> Self {
         Self {
             runtime,
-            client: Arc::new(Client::builder(TokioExecutor::new()).build(HttpConnector::new())),
+            client: Arc::new(legacy::Client::builder(TokioExecutor::new()).build(HttpConnector::new())),
         }
     }
 }
 
-impl HttpMockHttpClient {
+impl Client {
     /// Sends `req`, whose URI must be absolute (`scheme://authority/path`).
     pub(crate) async fn send(&self, req: Request<Bytes>) -> Result<Response<Bytes>, Error> {
         let (mut req_parts, req_body) = req.into_parts();
