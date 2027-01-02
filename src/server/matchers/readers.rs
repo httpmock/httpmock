@@ -598,12 +598,7 @@ pub mod request_value {
 
     #[inline]
     pub fn headers(req: &HttpMockRequest) -> Option<Vec<(String, Option<String>)>> {
-        Some(
-            req.headers_vec()
-                .iter()
-                .map(|(k, v)| (k.into(), Some(v.into())))
-                .collect(),
-        )
+        Some(req.headers_vec().into_iter().map(|(k, v)| (k, Some(v))).collect())
     }
 
     #[cfg(feature = "cookies")]
