@@ -4217,45 +4217,6 @@ impl When {
     /// let server = MockServer::start();
     ///
     /// let m = server.mock(|when, then| {
-    ///    when.matches(|req: &HttpMockRequest| {
-    ///         req.uri().path().contains("es")
-    ///    });
-    ///    then.status(200);
-    /// });
-    ///
-    /// // Act: Send the HTTP request
-    /// let response = reqwest::blocking::get(server.url("/test")).unwrap();
-    ///
-    /// // Assert
-    /// m.assert();
-    /// assert_eq!(response.status(), 200);
-    /// ```
-    ///
-    /// # Returns
-    /// `When`: Returns the modified `When` object with the new custom matcher added to the expectations.
-    #[deprecated(since = "0.8.0", note = "Please use the `is_true` and `is_false` function instead")]
-    pub fn matches(self, matcher: impl Fn(&HttpMockRequest) -> bool + Sync + Send + 'static) -> Self {
-        self.is_true(matcher)
-    }
-
-    /// Adds a custom matcher for expected HTTP requests. If this function returns true, the request
-    /// is considered a match, and the mock server will respond to the request
-    /// (given all other criteria are also met).
-    ///
-    /// You can use this function to create custom expectations for your mock server based on any aspect
-    /// of the `HttpMockRequest` object.
-    ///
-    /// # Parameters
-    /// - `matcher`: A function that takes a reference to an `HttpMockRequest` and returns a boolean indicating whether the request matches.
-    ///
-    /// ## Example
-    /// ```rust
-    /// use httpmock::prelude::*;
-    ///
-    /// // Arrange
-    /// let server = MockServer::start();
-    ///
-    /// let m = server.mock(|when, then| {
     ///    when.is_true(|req: &HttpMockRequest| {
     ///         req.uri().path().contains("es")
     ///    });
