@@ -41,8 +41,6 @@ pub enum Error {
     DataConversionError(String),
     #[error("validation error: {0}")]
     ValidationError(String),
-    #[error("unknown error")]
-    Unknown,
 }
 
 /// A mock with its response already parsed.
