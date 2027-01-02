@@ -112,9 +112,4 @@ pub mod request_value {
                 .collect(),
         )
     }
-
-    #[inline]
-    pub fn full_request(req: &HttpMockRequest) -> Option<&HttpMockRequest> {
-        Some(req)
-    }
 }

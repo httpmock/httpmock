@@ -7,11 +7,8 @@ use crate::{
     },
     server::matchers::{
         comparators::{
-            AnyValueComparator, BytesEqualsComparator, BytesIncludesComparator, BytesMatchesComparator,
-            BytesPrefixComparator, BytesSuffixComparator, FunctionMatchesRequestComparator, HostEqualsComparator,
-            JsonEqualsComparator, JsonIncludesComparator, StringEqualsComparator, StringIncludesComparator,
-            StringMatchesComparator, StringPrefixComparator, StringSuffixComparator, U16EqualsComparator,
-            ValueComparator,
+            BytesComparator, BytesMatchesComparator, HostEqualsComparator, JsonEqualsComparator,
+            JsonIncludesComparator, StringComparator, StringMatchesComparator, U16EqualsComparator, ValueComparator,
         },
         generic::{
             FunctionValueMatcher, KeyValueRule, MatchingStrategy, MultiValueCountExpectation, MultiValueCountMatcher,
@@ -85,19 +82,16 @@ struct KeyValuePart {
 }
 
 type KeyValueExpectation = MultiValueExpectation<String, String>;
-type KeyValueMatcher<C> = MultiValueMatcher<StringEqualsComparator, C>;
+type KeyValueMatcher = MultiValueMatcher<StringComparator, StringComparator>;
 type KeyValueRegexMatcher = MultiValueMatcher<StringMatchesComparator, StringMatchesComparator>;
 type KeyValueCountMatcher = MultiValueCountMatcher<StringMatchesComparator, StringMatchesComparator>;
 
-// `not`, `excludes`, `prefix_not` and `suffix_not` still require the key to be present and only
-// negate the value comparison, so their key comparator isn't negated. Only `missing` negates
-// the key.
 impl KeyValuePart {
-    const fn key_equals(&self) -> StringEqualsComparator {
+    const fn key_equals(&self) -> StringComparator {
         if self.case_sensitive_keys {
-            StringEqualsComparator::new()
+            StringComparator::equals()
         } else {
-            StringEqualsComparator::new().ignore_case()
+            StringComparator::equals().ignore_case()
         }
     }
 
@@ -109,102 +103,65 @@ impl KeyValuePart {
         }
     }
 
-    const fn equals(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringEqualsComparator> {
-        let value = StringEqualsComparator::new();
-        self.with_key(method, KeyValueRule::Present, expectation, value)
+    const fn equals(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::Present, expectation, StringComparator::equals())
     }
 
-    const fn not(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringEqualsComparator> {
-        let value = StringEqualsComparator::new().negated();
-        self.with_key(method, KeyValueRule::ValueAbsent, expectation, value)
-    }
-
-    const fn exists(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<AnyValueComparator> {
-        let value = AnyValueComparator::new();
-        self.with_key(method, KeyValueRule::Present, expectation, value)
-    }
-
-    const fn missing(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<AnyValueComparator> {
-        MultiValueMatcher {
-            entity_name: self.entity,
-            matcher_method: method,
-            rule: KeyValueRule::KeyAbsent,
+    const fn not(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(
+            method,
+            KeyValueRule::ValueAbsent,
             expectation,
-            request_value: self.request_value,
-            key_comparator: self.key_equals().negated(),
-            value_comparator: AnyValueComparator::new(),
-            weight: 1,
-        }
+            StringComparator::equals(),
+        )
     }
 
-    const fn includes(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringIncludesComparator> {
-        let value = StringIncludesComparator::new();
-        self.with_key(method, KeyValueRule::Present, expectation, value)
+    // `exists` and `missing` expect a key without a value, so their value comparator isn't used.
+    const fn exists(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::Present, expectation, StringComparator::equals())
     }
 
-    const fn excludes(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringIncludesComparator> {
-        let value = StringIncludesComparator::new().negated();
-        self.with_key(method, KeyValueRule::ValueAbsent, expectation, value)
+    const fn missing(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::KeyAbsent, expectation, StringComparator::equals())
     }
 
-    const fn prefix(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringPrefixComparator> {
-        let value = StringPrefixComparator::new();
-        self.with_key(method, KeyValueRule::Present, expectation, value)
+    const fn includes(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::Present, expectation, StringComparator::includes())
     }
 
-    const fn prefix_not(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringPrefixComparator> {
-        let value = StringPrefixComparator::new().negated();
-        self.with_key(method, KeyValueRule::ValueAbsent, expectation, value)
+    const fn excludes(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(
+            method,
+            KeyValueRule::ValueAbsent,
+            expectation,
+            StringComparator::includes(),
+        )
     }
 
-    const fn suffix(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringSuffixComparator> {
-        let value = StringSuffixComparator::new();
-        self.with_key(method, KeyValueRule::Present, expectation, value)
+    const fn prefix(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::Present, expectation, StringComparator::prefix())
     }
 
-    const fn suffix_not(
-        &self,
-        method: &'static str,
-        expectation: KeyValueExpectation,
-    ) -> KeyValueMatcher<StringSuffixComparator> {
-        let value = StringSuffixComparator::new().negated();
-        self.with_key(method, KeyValueRule::ValueAbsent, expectation, value)
+    const fn prefix_not(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(
+            method,
+            KeyValueRule::ValueAbsent,
+            expectation,
+            StringComparator::prefix(),
+        )
+    }
+
+    const fn suffix(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(method, KeyValueRule::Present, expectation, StringComparator::suffix())
+    }
+
+    const fn suffix_not(&self, method: &'static str, expectation: KeyValueExpectation) -> KeyValueMatcher {
+        self.with_key(
+            method,
+            KeyValueRule::ValueAbsent,
+            expectation,
+            StringComparator::suffix(),
+        )
     }
 
     const fn matches(
@@ -241,13 +198,13 @@ impl KeyValuePart {
     }
 
     /// A matcher that compares the key exactly.
-    const fn with_key<C: ValueComparator<Mock = String, Request = String>>(
+    const fn with_key(
         &self,
         method: &'static str,
         rule: KeyValueRule,
         expectation: KeyValueExpectation,
-        value_comparator: C,
-    ) -> KeyValueMatcher<C> {
+        value_comparator: StringComparator,
+    ) -> KeyValueMatcher {
         MultiValueMatcher {
             entity_name: self.entity,
             matcher_method: method,
@@ -334,43 +291,43 @@ const FORM: KeyValuePart = KeyValuePart {
 #[rustfmt::skip]
 static MATCHERS: &[&[&(dyn Matcher + Sync)]] = &[
     &[
-        &SCHEME.present("scheme", |m| one(m.scheme.as_ref()), StringEqualsComparator::new().ignore_case()),
-        &SCHEME.absent("scheme_not", |m| one(m.scheme_not.as_ref()), StringEqualsComparator::new().ignore_case().negated()),
+        &SCHEME.present("scheme", |m| one(m.scheme.as_ref()), StringComparator::equals().ignore_case()),
+        &SCHEME.absent("scheme_not", |m| one(m.scheme_not.as_ref()), StringComparator::equals().ignore_case()),
     ],
     &[
-        &METHOD.present("method", |m| one(m.method.as_ref()), StringEqualsComparator::new().ignore_case()),
-        &METHOD.absent("method_not", |m| each(m.method_not.as_ref()), StringEqualsComparator::new().ignore_case().negated()),
+        &METHOD.present("method", |m| one(m.method.as_ref()), StringComparator::equals().ignore_case()),
+        &METHOD.absent("method_not", |m| each(m.method_not.as_ref()), StringComparator::equals().ignore_case()),
     ],
     &[
-        &HOST.present("host", |m| one(m.host.as_ref()), HostEqualsComparator::new()),
-        &HOST.absent("host_not", |m| each(m.host_not.as_ref()), HostEqualsComparator::new().negated()),
-        &HOST.present("host_includes", |m| each(m.host_contains.as_ref()), StringIncludesComparator::new().ignore_case()),
+        &HOST.present("host", |m| one(m.host.as_ref()), HostEqualsComparator),
+        &HOST.absent("host_not", |m| each(m.host_not.as_ref()), HostEqualsComparator),
+        &HOST.present("host_includes", |m| each(m.host_contains.as_ref()), StringComparator::includes().ignore_case()),
         &HOST.absent(
-            "host_excludes", |m| each(m.host_excludes.as_ref()), StringIncludesComparator::new().ignore_case().negated(),
+            "host_excludes", |m| each(m.host_excludes.as_ref()), StringComparator::includes().ignore_case(),
         ),
-        &HOST.present("host_prefix", |m| each(m.host_prefix.as_ref()), StringPrefixComparator::new().ignore_case()),
+        &HOST.present("host_prefix", |m| each(m.host_prefix.as_ref()), StringComparator::prefix().ignore_case()),
         &HOST.absent(
-            "host_prefix_not", |m| each(m.host_prefix_not.as_ref()), StringPrefixComparator::new().ignore_case().negated(),
+            "host_prefix_not", |m| each(m.host_prefix_not.as_ref()), StringComparator::prefix().ignore_case(),
         ),
-        &HOST.present("host_suffix", |m| each(m.host_suffix.as_ref()), StringSuffixComparator::new().ignore_case()),
+        &HOST.present("host_suffix", |m| each(m.host_suffix.as_ref()), StringComparator::suffix().ignore_case()),
         &HOST.absent(
-            "host_suffix_not", |m| each(m.host_suffix_not.as_ref()), StringSuffixComparator::new().ignore_case().negated(),
+            "host_suffix_not", |m| each(m.host_suffix_not.as_ref()), StringComparator::suffix().ignore_case(),
         ),
         &HOST.present("host_matches", |m| each(m.host_matches.as_ref()), StringMatchesComparator::new()),
     ],
     &[
-        &PORT.present("port", |m| one(m.port.as_ref()), U16EqualsComparator::new()),
-        &PORT.absent("port_not", |m| each(m.port_not.as_ref()), U16EqualsComparator::new().negated()),
+        &PORT.present("port", |m| one(m.port.as_ref()), U16EqualsComparator),
+        &PORT.absent("port_not", |m| each(m.port_not.as_ref()), U16EqualsComparator),
     ],
     &[
-        &PATH.present("path", |m| one(m.path.as_ref()), StringEqualsComparator::new()),
-        &PATH.absent("path_not", |m| each(m.path_not.as_ref()), StringEqualsComparator::new().negated()),
-        &PATH.present("path_includes", |m| each(m.path_includes.as_ref()), StringIncludesComparator::new()),
-        &PATH.absent("path_excludes", |m| each(m.path_excludes.as_ref()), StringIncludesComparator::new().negated()),
-        &PATH.present("path_prefix", |m| each(m.path_prefix.as_ref()), StringPrefixComparator::new()),
-        &PATH.absent("path_prefix_not", |m| each(m.path_prefix_not.as_ref()), StringPrefixComparator::new().negated()),
-        &PATH.present("path_suffix", |m| each(m.path_suffix.as_ref()), StringSuffixComparator::new()),
-        &PATH.absent("path_suffix_not", |m| each(m.path_suffix_not.as_ref()), StringSuffixComparator::new().negated()),
+        &PATH.present("path", |m| one(m.path.as_ref()), StringComparator::equals()),
+        &PATH.absent("path_not", |m| each(m.path_not.as_ref()), StringComparator::equals()),
+        &PATH.present("path_includes", |m| each(m.path_includes.as_ref()), StringComparator::includes()),
+        &PATH.absent("path_excludes", |m| each(m.path_excludes.as_ref()), StringComparator::includes()),
+        &PATH.present("path_prefix", |m| each(m.path_prefix.as_ref()), StringComparator::prefix()),
+        &PATH.absent("path_prefix_not", |m| each(m.path_prefix_not.as_ref()), StringComparator::prefix()),
+        &PATH.present("path_suffix", |m| each(m.path_suffix.as_ref()), StringComparator::suffix()),
+        &PATH.absent("path_suffix_not", |m| each(m.path_suffix_not.as_ref()), StringComparator::suffix()),
         &PATH.present("path_matches", |m| each(m.path_matches.as_ref()), StringMatchesComparator::new()),
     ],
     &[
@@ -417,40 +374,26 @@ static MATCHERS: &[&[&(dyn Matcher + Sync)]] = &[
         &COOKIES.count("cookie_count", |m| counts(m.cookie_count.as_ref())),
     ],
     &[
-        &BODY.present("body", |m| one(m.body.as_ref()), BytesEqualsComparator::new()),
-        &BODY.absent("body_not", |m| each(m.body_not.as_ref()), BytesEqualsComparator::new().negated()),
-        &BODY.present("body_includes", |m| each(m.body_includes.as_ref()), BytesIncludesComparator::new()),
-        &BODY.absent("body_excludes", |m| each(m.body_excludes.as_ref()), BytesIncludesComparator::new().negated()),
-        &BODY.present("body_prefix", |m| each(m.body_prefix.as_ref()), BytesPrefixComparator::new()),
-        &BODY.absent("body_prefix_not", |m| each(m.body_prefix_not.as_ref()), BytesPrefixComparator::new().negated()),
-        &BODY.present("body_suffix", |m| each(m.body_suffix.as_ref()), BytesSuffixComparator::new()),
-        &BODY.absent("body_suffix_not", |m| each(m.body_suffix_not.as_ref()), BytesSuffixComparator::new().negated()),
-        &BODY.present("body_matches", |m| each(m.body_matches.as_ref()), BytesMatchesComparator::new()),
+        &BODY.present("body", |m| one(m.body.as_ref()), BytesComparator::equals()),
+        &BODY.absent("body_not", |m| each(m.body_not.as_ref()), BytesComparator::equals()),
+        &BODY.present("body_includes", |m| each(m.body_includes.as_ref()), BytesComparator::includes()),
+        &BODY.absent("body_excludes", |m| each(m.body_excludes.as_ref()), BytesComparator::includes()),
+        &BODY.present("body_prefix", |m| each(m.body_prefix.as_ref()), BytesComparator::prefix()),
+        &BODY.absent("body_prefix_not", |m| each(m.body_prefix_not.as_ref()), BytesComparator::prefix()),
+        &BODY.present("body_suffix", |m| each(m.body_suffix.as_ref()), BytesComparator::suffix()),
+        &BODY.absent("body_suffix_not", |m| each(m.body_suffix_not.as_ref()), BytesComparator::suffix()),
+        &BODY.present("body_matches", |m| each(m.body_matches.as_ref()), BytesMatchesComparator),
     ],
     &[
-        &JSON_BODY.present("json_body", |m| one(m.json_body.as_ref()), JsonEqualsComparator::new()),
+        &JSON_BODY.present("json_body", |m| one(m.json_body.as_ref()), JsonEqualsComparator),
         &PARTIAL_JSON_BODY
-            .present("json_body_includes", |m| each(m.json_body_includes.as_ref()), JsonIncludesComparator::new()),
+            .present("json_body_includes", |m| each(m.json_body_includes.as_ref()), JsonIncludesComparator),
         &PARTIAL_JSON_BODY
-            .absent("json_body_excludes", |m| each(m.json_body_excludes.as_ref()), JsonIncludesComparator::new().negated()),
+            .absent("json_body_excludes", |m| each(m.json_body_excludes.as_ref()), JsonIncludesComparator),
     ],
     &[
-        &FunctionValueMatcher {
-            entity_name: "custom matcher function",
-            matcher_function: "is_true",
-            comparator: FunctionMatchesRequestComparator::new(),
-            expectation: |m| each(m.is_true.as_ref()),
-            request_value: request_value::full_request,
-            weight: 1,
-        },
-        &FunctionValueMatcher {
-            entity_name: "custom matcher function",
-            matcher_function: "is_false",
-            comparator: FunctionMatchesRequestComparator::new().negated(),
-            expectation: |m| each(m.is_false.as_ref()),
-            request_value: request_value::full_request,
-            weight: 1,
-        },
+        &FunctionValueMatcher { matcher_function: "is_true", negated: false, expectation: |m| each(m.is_true.as_ref()) },
+        &FunctionValueMatcher { matcher_function: "is_false", negated: true, expectation: |m| each(m.is_false.as_ref()) },
     ],
     &[
         &FORM.equals("form_urlencoded_tuple", |m| pairs(m.form_urlencoded_tuple.as_ref())),
@@ -476,4 +419,68 @@ pub(crate) trait Matcher {
     fn matches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> bool;
     fn distance(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> usize;
     fn mismatches(&self, req: &HttpMockRequest, mock: &RequestRequirements) -> Vec<Mismatch>;
+}
+
+#[cfg(test)]
+mod negation_tests {
+    use super::*;
+
+    fn matches(req: http::Request<&str>, mock: &RequestRequirements) -> bool {
+        let req = HttpMockRequest::from(req);
+        all().all(|matcher| matcher.matches(&req, mock))
+    }
+
+    fn get(uri: &str) -> http::Request<&str> {
+        http::Request::get(uri).body("").unwrap()
+    }
+
+    #[test]
+    fn a_missing_value_is_not_equal_to_the_expected_one() {
+        let mock = RequestRequirements {
+            host_not: Some(vec!["example.com".into()]),
+            ..Default::default()
+        };
+
+        assert!(matches(get("/"), &mock));
+        assert!(matches(get("http://localhost/"), &mock));
+        assert!(!matches(get("http://example.com/"), &mock));
+    }
+
+    #[test]
+    fn no_value_of_the_key_may_match() {
+        let mock = RequestRequirements {
+            query_param_not: Some(vec![("key".into(), "a".into())]),
+            ..Default::default()
+        };
+
+        assert!(matches(get("/?key=b&other=a"), &mock));
+        assert!(!matches(get("/?key=b&key=a"), &mock));
+        assert!(!matches(get("/?other=b"), &mock));
+    }
+
+    #[test]
+    fn a_missing_key_has_to_be_missing() {
+        let mock = RequestRequirements {
+            query_param_missing: Some(vec!["key".into()]),
+            ..Default::default()
+        };
+
+        assert!(matches(get("/?other=a"), &mock));
+        assert!(!matches(get("/?other=a&key="), &mock));
+    }
+
+    #[test]
+    fn every_value_includes_the_empty_one() {
+        let path = RequestRequirements {
+            path_excludes: Some(vec!["".into()]),
+            ..Default::default()
+        };
+        let body = RequestRequirements {
+            body_excludes: Some(vec!["".into()]),
+            ..Default::default()
+        };
+
+        assert!(!matches(get("/"), &path));
+        assert!(!matches(get("/"), &body));
+    }
 }
