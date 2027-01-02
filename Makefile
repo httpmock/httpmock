@@ -2,7 +2,7 @@
 setup:
 	cargo install cargo-audit
 	cargo install --locked cargo-deny
-	cargo install cargo-tarpaulin
+	cargo install cargo-llvm-cov
 	cargo install cargo-hack
 
 # Full feature power set against a real standalone server container.
@@ -25,26 +25,17 @@ check:
 	cargo audit
 	cargo deny check
 
+# Same feature set as the coverage job in CI.
 .PHONY: coverage
 coverage:
-	cargo tarpaulin --out
-
-.PHONY: coverage-full
-coverage-full: clean-coverage
-	cargo tarpaulin --config tarpaulin.full.toml --out
-
-.PHONY: coverage-debug
-coverage-debug:
-	 RUST_BACKTRACE=1 RUST_LOG=trace cargo tarpaulin --out -- --nocapture
+	cargo llvm-cov --features standalone --html
 
 .PHONY: clean-coverage
 clean-coverage:
-	rm -f *.profraw
-	rm -f cobertura.xml
-	rm -f tarpaulin-report.html
+	cargo llvm-cov clean --workspace
 
-.PHONY: clean-coverage
-clean: clean-coverage
+.PHONY: clean
+clean:
 	cargo clean
 
 .PHONY: certs
