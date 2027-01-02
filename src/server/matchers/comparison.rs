@@ -1,120 +1,14 @@
 use regex::RegexBuilder;
 
-use crate::common::{data::HttpMockRegex, util::HttpMockBytes};
+use crate::common::data::HttpMockRegex;
 
-pub fn string_has_prefix(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            if rv.len() < mv.len() {
-                return false;
-            }
-
-            match case_sensitive {
-                true => rv.starts_with(mv.as_str()),
-                false => rv.to_lowercase().starts_with(&mv.to_lowercase()),
-            }
-        }
-    };
-
-    if negated { !result } else { result }
-}
-
-#[cfg(test)]
-mod string_has_prefix_tests {
-    use super::*;
-
-    #[test]
-    fn test_case_sensitive_prefix_match() {
-        let mock_value = "Hello".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "hello".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(!string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_case_insensitive_prefix_match() {
-        let mock_value = "hello".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(string_has_prefix(false, false, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "HELLO".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(string_has_prefix(false, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_negated_prefix_match() {
-        let mock_value = "Hello".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(!string_has_prefix(true, true, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "hello".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(string_has_prefix(true, true, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_prefix_too_short() {
-        let mock_value = "Hello World".to_string();
-        let req_value = "Hello".to_string();
-        assert!(!string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_exact_match() {
-        let mock_value = "Hello".to_string();
-        let req_value = "Hello".to_string();
-        assert!(string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_mock_value() {
-        let mock_value = "".to_string();
-        let req_value = "Hello World".to_string();
-        assert!(string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_req_value() {
-        let mock_value = "Hello".to_string();
-        let req_value = "".to_string();
-        assert!(!string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_both_empty() {
-        let mock_value = "".to_string();
-        let req_value = "".to_string();
-        assert!(string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-}
-
-pub fn distance_for_prefix(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> usize {
-    if mock_value.map_or(0, |v| v.len()) == 0 {
+pub fn distance_for_prefix(case_sensitive: bool, negated: bool, mock_value: &str, req_value: &str) -> usize {
+    if mock_value.is_empty() {
         return 0;
     }
 
-    let mock_slice = mock_value;
-    let mock_slice_len = mock_slice.map_or(0, |v| v.len());
-
-    let req_slice = req_value.map(|s| leading_window(s, mock_slice_len));
-
-    distance_for_substring(case_sensitive, negated, mock_slice.map(|v| v.as_str()), req_slice)
+    let req_window = leading_window(req_value, mock_value.len());
+    distance_for_substring(case_sensitive, negated, mock_value, req_window)
 }
 
 #[cfg(test)]
@@ -125,45 +19,35 @@ mod distance_for_prefix_tests {
     fn test_distance_for_prefix_case_sensitive() {
         let mock_value_str = "hello".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
+        assert_eq!(distance_for_prefix(true, false, &mock_value_str, &req_value_str), 0);
     }
 
     #[test]
     fn test_distance_for_prefix_case_insensitive() {
         let mock_value_str = "Hello".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(false, false, mock_value, req_value), 0);
+        assert_eq!(distance_for_prefix(false, false, &mock_value_str, &req_value_str), 0);
     }
 
     #[test]
     fn test_distance_for_prefix_negated() {
         let mock_value_str = "hello".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, true, mock_value, req_value), 5);
+        assert_eq!(distance_for_prefix(true, true, &mock_value_str, &req_value_str), 5);
     }
 
     #[test]
     fn test_distance_for_prefix_no_match() {
         let mock_value_str = "world".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert!(distance_for_prefix(true, false, mock_value, req_value) > 0);
+        assert!(distance_for_prefix(true, false, &mock_value_str, &req_value_str) > 0);
     }
 
     #[test]
     fn test_distance_for_prefix_partial_match() {
         let mock_value_str = "hell".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
+        assert_eq!(distance_for_prefix(true, false, &mock_value_str, &req_value_str), 0);
     }
 
     #[test]
@@ -171,180 +55,35 @@ mod distance_for_prefix_tests {
         // A 1-byte expectation used to slice into the middle of the 2-byte 'é' and panic.
         let mock_value_str = "a".to_string();
         let req_value_str = "é".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert!(distance_for_prefix(true, false, mock_value, req_value) > 0);
+        assert!(distance_for_prefix(true, false, &mock_value_str, &req_value_str) > 0);
     }
 
     #[test]
     fn test_distance_for_prefix_multibyte_request_longer_than_mock() {
         let mock_value_str = "ab".to_string();
         let req_value_str = "aé".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert!(distance_for_prefix(true, false, mock_value, req_value) > 0);
+        assert!(distance_for_prefix(true, false, &mock_value_str, &req_value_str) > 0);
     }
 
     #[test]
     fn test_distance_for_prefix_empty_mock_value() {
         let mock_value_str = "".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
+        assert_eq!(distance_for_prefix(true, false, &mock_value_str, &req_value_str), 0);
     }
 
     #[test]
     fn test_distance_for_prefix_empty_req_value() {
         let mock_value_str = "hello".to_string();
         let req_value_str = "".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 5);
+        assert_eq!(distance_for_prefix(true, false, &mock_value_str, &req_value_str), 5);
     }
 
     #[test]
     fn test_distance_for_prefix_both_empty() {
         let mock_value_str = "".to_string();
         let req_value_str = "".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
-    }
-
-    #[test]
-    fn test_distance_for_prefix_none_mock_value() {
-        let req_value_str = "hello world".to_string();
-        let mock_value: Option<&String> = None;
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
-    }
-
-    #[test]
-    fn test_distance_for_prefix_none_req_value() {
-        let mock_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value: Option<&String> = None;
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 5);
-    }
-
-    #[test]
-    fn test_distance_for_prefix_none_both() {
-        let mock_value: Option<&String> = None;
-        let req_value: Option<&String> = None;
-        assert_eq!(distance_for_prefix(true, false, mock_value, req_value), 0);
-    }
-}
-
-pub fn string_has_suffix(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            if rv.len() < mv.len() {
-                return false;
-            }
-
-            match case_sensitive {
-                true => rv.ends_with(mv.as_str()),
-                false => rv.to_lowercase().ends_with(&mv.to_lowercase()),
-            }
-        }
-    };
-
-    if negated { !result } else { result }
-}
-
-#[cfg(test)]
-mod string_has_suffix_tests {
-    use super::*;
-
-    #[test]
-    fn test_case_sensitive_suffix_match() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-        let mock_value = "World".to_string();
-        assert!(!string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_case_insensitive_suffix_match() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_has_suffix(false, false, Some(&mock_value), Some(&req_value),));
-        let mock_value = "World".to_string();
-        assert!(string_has_suffix(false, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_negated_suffix_match() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(!string_has_suffix(true, true, Some(&mock_value), Some(&req_value),));
-        let mock_value = "World".to_string();
-        assert!(string_has_suffix(true, true, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_suffix_too_short() {
-        let mock_value = "hello world".to_string();
-        let req_value = "world".to_string();
-        assert!(!string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_exact_match_case_sensitive() {
-        let mock_value = "hello".to_string();
-        let req_value = "hello".to_string();
-        assert!(string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_exact_match_case_insensitive() {
-        let mock_value = "Hello".to_string();
-        let req_value = "hello".to_string();
-        assert!(string_has_suffix(false, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_no_match_case_sensitive() {
-        let mock_value = "world".to_string();
-        let req_value = "hello".to_string();
-        assert!(!string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_no_match_case_insensitive() {
-        let mock_value = "World".to_string();
-        let req_value = "hello".to_string();
-        assert!(!string_has_suffix(false, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_mock_value() {
-        let mock_value = "".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_req_value() {
-        let mock_value = "hello".to_string();
-        let req_value = "".to_string();
-        assert!(!string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_both_empty() {
-        let mock_value = "".to_string();
-        let req_value = "".to_string();
-        assert!(string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
+        assert_eq!(distance_for_prefix(true, false, &mock_value_str, &req_value_str), 0);
     }
 }
 
@@ -354,19 +93,14 @@ mod string_has_suffix_tests {
 ///
 /// * `case_sensitive` - A boolean indicating if the comparison should be case-sensitive.
 /// * `negated` - A boolean indicating if the result should be negated.
-/// * `mock_value` - An optional reference to the expected suffix.
-/// * `req_value` - An optional reference to the string to be checked.
+/// * `mock_value` - The expected suffix.
+/// * `req_value` - The string to be checked.
 ///
 /// # Returns
 ///
 /// A usize representing the distance between the suffix of `req_value` and `mock_value`.
 /// If `negated` is true, the result will be the length of `mock_value` minus the calculated distance.
-pub fn distance_for_suffix(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> usize {
+pub fn distance_for_suffix(case_sensitive: bool, negated: bool, mock_value: &str, req_value: &str) -> usize {
     // The suffix distance is currently computed identically to the prefix
     // distance (both compare against the leading window of `req_value`).
     // Delegating keeps the behavior byte-for-byte identical.
@@ -382,128 +116,24 @@ mod distance_for_suffix_tests {
         // A 1-byte expectation used to slice into the middle of the 2-byte 'é' and panic.
         let mock_value_str = "a".to_string();
         let req_value_str = "é".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert!(distance_for_suffix(true, false, mock_value, req_value) > 0);
+        assert!(distance_for_suffix(true, false, &mock_value_str, &req_value_str) > 0);
     }
 
     #[test]
     fn test_distance_for_suffix_ascii_unchanged() {
         let mock_value_str = "hello".to_string();
         let req_value_str = "hello world".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(distance_for_suffix(true, false, mock_value, req_value), 0);
+        assert_eq!(distance_for_suffix(true, false, &mock_value_str, &req_value_str), 0);
     }
 }
 
-pub fn string_includes(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => match case_sensitive {
-            true => rv.contains(mv.as_str()),
-            false => rv.to_lowercase().contains(&mv.to_lowercase()),
-        },
-    };
-
-    if negated { !result } else { result }
-}
-
-#[cfg(test)]
-mod string_includes_tests {
-    use super::*;
-
-    #[test]
-    fn test_case_sensitive_includes() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_includes(true, false, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "World".to_string();
-        assert!(!string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_case_insensitive_includes() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_includes(false, false, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "World".to_string();
-        assert!(string_includes(false, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_negated_includes() {
-        let mock_value = "world".to_string();
-        let req_value = "hello world".to_string();
-        assert!(!string_includes(true, true, Some(&mock_value), Some(&req_value),));
-
-        let mock_value = "World".to_string();
-        assert!(string_includes(true, true, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_includes_substring() {
-        let mock_value = "lo wo".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_no_match_includes() {
-        let mock_value = "test".to_string();
-        let req_value = "hello world".to_string();
-        assert!(!string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_mock_value() {
-        let mock_value = "".to_string();
-        let req_value = "hello world".to_string();
-        assert!(string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_empty_req_value() {
-        let mock_value = "hello".to_string();
-        let req_value = "".to_string();
-        assert!(!string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-
-    #[test]
-    fn test_both_empty() {
-        let mock_value = "".to_string();
-        let req_value = "".to_string();
-        assert!(string_includes(true, false, Some(&mock_value), Some(&req_value),));
-    }
-}
-
-pub fn distance_for_substring(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&str>,
-    req_value: Option<&str>,
-) -> usize {
-    if mock_value.is_none() {
-        return 0;
-    }
-
-    let mock_slice = mock_value.unwrap_or("");
-    let req_slice = req_value.unwrap_or("");
-
-    let lcs_length = longest_common_substring(case_sensitive, mock_slice, req_slice);
+pub fn distance_for_substring(case_sensitive: bool, negated: bool, mock_value: &str, req_value: &str) -> usize {
+    let lcs_length = longest_common_substring(case_sensitive, mock_value, req_value);
 
     if negated {
         lcs_length
     } else {
-        std::cmp::max(mock_slice.len(), req_slice.len()) - lcs_length
+        std::cmp::max(mock_value.len(), req_value.len()) - lcs_length
     }
 }
 
@@ -513,85 +143,64 @@ mod tests {
 
     #[test]
     fn test_distance_for_substring_case_sensitive_match() {
-        let mock_value = Some("Hello");
-        let req_value = Some("Hello World");
+        let mock_value = "Hello";
+        let req_value = "Hello World";
         assert_eq!(distance_for_substring(true, false, mock_value, req_value), 6);
     }
 
     #[test]
     fn test_distance_for_substring_case_sensitive_no_match() {
-        let mock_value = Some("Hello");
-        let req_value = Some("World");
+        let mock_value = "Hello";
+        let req_value = "World";
         assert_eq!(distance_for_substring(true, false, mock_value, req_value), 4);
     }
 
     #[test]
     fn test_distance_for_substring_case_insensitive_match() {
-        let mock_value = Some("hello");
-        let req_value = Some("Hello World");
+        let mock_value = "hello";
+        let req_value = "Hello World";
         assert_eq!(distance_for_substring(false, false, mock_value, req_value), 6);
     }
 
     #[test]
     fn test_distance_for_substring_case_insensitive_no_match() {
-        let mock_value = Some("hello");
-        let req_value = Some("WORLD");
+        let mock_value = "hello";
+        let req_value = "WORLD";
         assert_eq!(distance_for_substring(false, false, mock_value, req_value), 4);
     }
 
     #[test]
     fn test_distance_for_substring_negated_match() {
-        let mock_value = Some("Hello");
-        let req_value = Some("Hello World");
+        let mock_value = "Hello";
+        let req_value = "Hello World";
         assert_eq!(distance_for_substring(true, true, mock_value, req_value), 5);
     }
 
     #[test]
     fn test_distance_for_substring_negated_no_match() {
-        let mock_value = Some("Hello");
-        let req_value = Some("World");
+        let mock_value = "Hello";
+        let req_value = "World";
         assert_eq!(distance_for_substring(true, true, mock_value, req_value), 1);
     }
 
     #[test]
     fn test_distance_for_substring_empty_mock_value() {
-        let mock_value = Some("");
-        let req_value = Some("Hello");
+        let mock_value = "";
+        let req_value = "Hello";
         assert_eq!(distance_for_substring(true, false, mock_value, req_value), 5);
     }
 
     #[test]
     fn test_distance_for_substring_empty_req_value() {
-        let mock_value = Some("Hello");
-        let req_value = Some("");
+        let mock_value = "Hello";
+        let req_value = "";
         assert_eq!(distance_for_substring(true, false, mock_value, req_value), 5);
     }
 
     #[test]
     fn test_distance_for_substring_both_empty() {
-        let mock_value = Some("");
-        let req_value = Some("");
-        assert_eq!(distance_for_substring(true, false, mock_value, req_value), 0);
-    }
-
-    #[test]
-    fn test_distance_for_substring_none_mock_value() {
-        let req_value = Some("hello");
-        let mock_value: Option<&str> = None;
-        assert_eq!(distance_for_substring(true, false, mock_value, req_value), 0);
-    }
-
-    #[test]
-    fn test_distance_for_substring_none_req_value() {
-        let mock_value = Some("hello");
-        let req_value: Option<&str> = None;
-        assert_eq!(distance_for_substring(true, false, mock_value, req_value), 5);
-    }
-
-    #[test]
-    fn test_distance_for_substring_none_both() {
-        let mock_value: Option<&str> = None;
-        let req_value: Option<&str> = None;
+        let mock_value = "";
+        let req_value = "";
         assert_eq!(distance_for_substring(true, false, mock_value, req_value), 0);
     }
 }
@@ -711,35 +320,10 @@ mod longest_common_substring_tests {
     }
 }
 
-pub fn string_equals(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => match case_sensitive {
-            true => mv.eq(rv),
-            false => mv.to_lowercase().eq(&rv.to_lowercase()),
-        },
-    };
+pub fn hostname_equals(mock_value: &str, req_value: &str) -> bool {
+    let is_localhost = |host: &str| host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("127.0.0.1");
 
-    if negated { !result } else { result }
-}
-
-pub fn hostname_equals(negated: bool, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-    if let (Some(mv), Some(rv)) = (mock_value, req_value) {
-        let mv_is = mv.eq_ignore_ascii_case("localhost") || mv.eq_ignore_ascii_case("127.0.0.1");
-        let rv_is = rv.eq_ignore_ascii_case("localhost") || rv.eq_ignore_ascii_case("127.0.0.1");
-
-        if mv_is && rv_is {
-            return !negated;
-        }
-    }
-
-    string_equals(false, negated, mock_value, req_value)
+    (is_localhost(mock_value) && is_localhost(req_value)) || mock_value.to_lowercase() == req_value.to_lowercase()
 }
 
 #[cfg(test)]
@@ -751,9 +335,7 @@ mod hostname_equals_tests {
         let mock_value_str = "github.com".to_string();
         let req_value_str = "not_github.com".to_string();
 
-        assert!(!hostname_equals(false, Some(&mock_value_str), Some(&req_value_str)));
-
-        assert!(hostname_equals(true, Some(&mock_value_str), Some(&req_value_str)));
+        assert!(!hostname_equals(&mock_value_str, &req_value_str));
     }
 
     #[test]
@@ -761,9 +343,7 @@ mod hostname_equals_tests {
         let mock_value_str = "github.com".to_string();
         let req_value_str = "github.com".to_string();
 
-        assert!(hostname_equals(false, Some(&mock_value_str), Some(&req_value_str)));
-
-        assert!(!hostname_equals(true, Some(&mock_value_str), Some(&req_value_str)));
+        assert!(hostname_equals(&mock_value_str, &req_value_str));
     }
 
     #[test]
@@ -771,21 +351,13 @@ mod hostname_equals_tests {
         let localhost_str = "localhost".to_string();
         let ip_str = "127.0.0.1".to_string();
 
-        assert!(hostname_equals(false, Some(&localhost_str), Some(&localhost_str)));
+        assert!(hostname_equals(&localhost_str, &localhost_str));
 
-        assert!(!hostname_equals(true, Some(&localhost_str), Some(&localhost_str)));
+        assert!(hostname_equals(&localhost_str, &ip_str));
 
-        assert!(hostname_equals(false, Some(&localhost_str), Some(&ip_str)));
+        assert!(hostname_equals(&ip_str, &localhost_str));
 
-        assert!(!hostname_equals(true, Some(&localhost_str), Some(&ip_str)));
-
-        assert!(hostname_equals(false, Some(&ip_str), Some(&localhost_str)));
-
-        assert!(!hostname_equals(true, Some(&ip_str), Some(&localhost_str)));
-
-        assert!(hostname_equals(false, Some(&ip_str), Some(&ip_str)));
-
-        assert!(!hostname_equals(true, Some(&ip_str), Some(&ip_str)));
+        assert!(hostname_equals(&ip_str, &ip_str));
     }
 
     #[test]
@@ -793,47 +365,31 @@ mod hostname_equals_tests {
         let github_str = "github.com".to_string();
         let localhost_str = "localhost".to_string();
 
-        assert!(!hostname_equals(false, Some(&github_str), Some(&localhost_str)));
+        assert!(!hostname_equals(&github_str, &localhost_str));
 
-        assert!(hostname_equals(true, Some(&github_str), Some(&localhost_str)));
-
-        assert!(!hostname_equals(false, Some(&localhost_str), Some(&github_str)));
-
-        assert!(hostname_equals(true, Some(&localhost_str), Some(&github_str)));
+        assert!(!hostname_equals(&localhost_str, &github_str));
     }
 }
 
-/// Computes the distance between two optional strings (`mock_value` and `req_value`),
+/// Computes the distance between two strings (`mock_value` and `req_value`),
 /// with optional case sensitivity and negation.
 ///
 /// # Arguments
 ///
 /// * `case_sensitive` - A boolean indicating if the comparison should be case-sensitive.
 /// * `negated` - A boolean indicating if the result should be negated.
-/// * `mock_value` - An optional reference to the first string to compare.
-/// * `req_value` - An optional reference to the second string to compare.
+/// * `mock_value` - The first string to compare.
+/// * `req_value` - The second string to compare.
 ///
 /// # Returns
 ///
 /// A `usize` representing the distance between `mock_value` and `req_value`,
 /// taking into account case sensitivity and negation.
-pub fn string_distance(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&String>,
-    req_value: Option<&String>,
-) -> usize {
-    if mock_value.is_none() {
-        return 0;
-    }
-
-    let mock_slice = mock_value.map_or("", |s| s.as_str());
-    let req_slice = req_value.map_or("", |s| s.as_str());
-
+pub fn string_distance(case_sensitive: bool, negated: bool, mock_value: &str, req_value: &str) -> usize {
     let (mock_slice, req_slice) = if case_sensitive {
-        (mock_slice.to_string(), req_slice.to_string())
+        (mock_value.to_string(), req_value.to_string())
     } else {
-        (mock_slice.to_lowercase(), req_slice.to_lowercase())
+        (mock_value.to_lowercase(), req_value.to_lowercase())
     };
 
     let distance = distance_for(mock_slice.as_bytes(), req_slice.as_bytes());
@@ -853,89 +409,61 @@ mod string_distance_tests {
     fn test_string_distance_case_sensitive() {
         let mock_value_str = "Hello".to_string();
         let req_value_str = "Hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 0);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 0);
 
         let mock_value_str = "Hello".to_string();
         let req_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 1);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 1);
     }
 
     #[test]
     fn test_string_distance_case_insensitive() {
         let mock_value_str = "Hello".to_string();
         let req_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(false, false, mock_value, req_value), 0);
+        assert_eq!(string_distance(false, false, &mock_value_str, &req_value_str), 0);
 
         let mock_value_str = "HELLO".to_string();
         let req_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(false, false, mock_value, req_value), 0);
+        assert_eq!(string_distance(false, false, &mock_value_str, &req_value_str), 0);
     }
 
     #[test]
     fn test_string_distance_negated() {
         let mock_value_str = "Hello".to_string();
         let req_value_str = "Hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, true, mock_value, req_value), 5);
+        assert_eq!(string_distance(true, true, &mock_value_str, &req_value_str), 5);
 
         let mock_value_str = "Hello".to_string();
         let req_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, true, mock_value, req_value), 4);
+        assert_eq!(string_distance(true, true, &mock_value_str, &req_value_str), 4);
     }
 
     #[test]
     fn test_string_distance_no_match() {
         let mock_value_str = "Hello".to_string();
         let req_value_str = "World".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 4);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 4);
     }
 
     #[test]
     fn test_string_distance_empty_mock_value() {
         let mock_value_str = "".to_string();
         let req_value_str = "hello".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 5);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 5);
     }
 
     #[test]
     fn test_string_distance_empty_req_value() {
         let mock_value_str = "hello".to_string();
         let req_value_str = "".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 5);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 5);
     }
 
     #[test]
     fn test_string_distance_both_empty() {
         let mock_value_str = "".to_string();
         let req_value_str = "".to_string();
-        let mock_value = Some(&mock_value_str);
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 0);
-    }
-
-    #[test]
-    fn test_string_distance_none_mock_value() {
-        let req_value_str = "hello".to_string();
-        let mock_value: Option<&String> = None;
-        let req_value = Some(&req_value_str);
-        assert_eq!(string_distance(true, false, mock_value, req_value), 0);
+        assert_eq!(string_distance(true, false, &mock_value_str, &req_value_str), 0);
     }
 }
 
@@ -1035,149 +563,6 @@ pub fn regex_unmatched_length(text: &str, re: &HttpMockRegex) -> usize {
     total_unmatched_length
 }
 
-pub fn integer_equals<T: PartialEq>(negated: bool, mock_value: Option<&T>, req_value: Option<&T>) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => mv == rv,
-    };
-
-    if negated { !result } else { result }
-}
-#[cfg(test)]
-mod usize_equals_tests {
-    use super::*;
-
-    #[test]
-    fn test_usize_equals_equal_values_not_negated() {
-        assert!(integer_equals(false, Some(&10), Some(&10)));
-    }
-
-    #[test]
-    fn test_usize_equals_unequal_values_not_negated() {
-        assert!(!integer_equals(false, Some(&10), Some(&20)));
-    }
-
-    #[test]
-    fn test_usize_equals_equal_values_negated() {
-        assert!(!integer_equals(true, Some(&10), Some(&10)));
-    }
-
-    #[test]
-    fn test_usize_equals_unequal_values_negated() {
-        assert!(integer_equals(true, Some(&10), Some(&20)));
-    }
-
-    #[test]
-    fn test_usize_equals_mock_value_none_not_negated() {
-        assert!(integer_equals(false, None, Some(&10)));
-    }
-
-    #[test]
-    fn test_usize_equals_req_value_none_not_negated() {
-        assert!(!integer_equals(false, Some(&10), None));
-    }
-
-    #[test]
-    fn test_usize_equals_both_none_not_negated() {
-        assert!(integer_equals::<i32>(false, None, None));
-    }
-
-    #[test]
-    fn test_usize_equals_mock_value_none_negated() {
-        assert!(integer_equals(true, None, Some(&10)));
-    }
-
-    #[test]
-    fn test_usize_equals_req_value_none_negated() {
-        assert!(integer_equals(true, Some(&10), None));
-    }
-
-    #[test]
-    fn test_usize_equals_both_none_negated() {
-        assert!(integer_equals::<i32>(true, None, None));
-    }
-}
-
-pub fn bytes_equals(negated: bool, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => mv == rv,
-    };
-
-    if negated { !result } else { result }
-}
-
-pub fn bytes_includes(negated: bool, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            // Convert both Bytes into slices for comparison
-            let mock_slice = mv.to_bytes();
-            let req_slice = rv.to_bytes();
-
-            if mock_slice.is_empty() {
-                return true;
-            }
-
-            // Check if the request slice contains the mock slice
-            req_slice.windows(mock_slice.len()).any(|window| window == mock_slice)
-        }
-    };
-
-    if negated { !result } else { result }
-}
-
-#[cfg(test)]
-mod bytes_includes_test {
-    use crate::{common::util::HttpMockBytes, server::matchers::comparison::bytes_includes};
-
-    #[test]
-    fn test_bytes_includes() {
-        assert!(bytes_includes(
-            false,
-            Some(&HttpMockBytes::from(bytes::Bytes::from("   b\n c"))),
-            Some(&HttpMockBytes::from(bytes::Bytes::from("a   b\n c  \ncd ef"))),
-        ));
-    }
-}
-
-pub fn bytes_has_prefix(negated: bool, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            // Convert both Bytes into slices for comparison
-            let mock_slice = mv.to_bytes();
-            let req_slice = rv.to_bytes();
-
-            // Check if the request slice starts with the mock slice
-            req_slice.starts_with(&mock_slice)
-        }
-    };
-
-    if negated { !result } else { result }
-}
-
-pub fn bytes_has_suffix(negated: bool, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            // Convert both Bytes into slices for comparison
-            let mock_slice = mv.to_bytes();
-            let req_slice = rv.to_bytes();
-
-            // Check if the request slice ends with the mock slice
-            req_slice.ends_with(&mock_slice)
-        }
-    };
-
-    if negated { !result } else { result }
-}
-
 /// Calculates the "distance" between two optional numeric values.
 ///
 /// The distance is defined as the absolute difference between the two values
@@ -1228,32 +613,16 @@ mod distance_for_usize_test {
     }
 }
 
-pub fn string_matches_regex(
-    case_sensitive: bool,
-    negated: bool,
-    mock_value: Option<&HttpMockRegex>,
-    req_value: Option<&String>,
-) -> bool {
-    let result = match (mock_value, req_value) {
-        (None, _) => return true,
-        (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            if case_sensitive {
-                mv.0.is_match(rv)
-            } else {
-                // Lowercasing the pattern would change escapes like `\D` into `\d`. The pattern
-                // compiled already, so this only fails past the size limit, and then doesn't match.
-                RegexBuilder::new(mv.0.as_str())
-                    .case_insensitive(true)
-                    .build()
-                    .is_ok_and(|regex| regex.is_match(rv))
-            }
-        }
-    };
-
-    match negated {
-        true => !result,
-        false => result,
+pub fn string_matches_regex(case_sensitive: bool, mock_value: &HttpMockRegex, req_value: &str) -> bool {
+    if case_sensitive {
+        mock_value.0.is_match(req_value)
+    } else {
+        // Lowercasing the pattern would change escapes like `\D` into `\d`. The pattern
+        // compiled already, so this only fails past the size limit, and then doesn't match.
+        RegexBuilder::new(mock_value.0.as_str())
+            .case_insensitive(true)
+            .build()
+            .is_ok_and(|regex| regex.is_match(req_value))
     }
 }
 
@@ -1267,21 +636,10 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"^Hello.*").unwrap());
 
         let req_value = "Hello, world!".to_string();
-        assert!(string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(true, &pattern, &req_value));
 
         let req_value = "Goodbye, world!".to_string();
-        assert!(!string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
-    }
-
-    #[test]
-    fn test_string_matches_regex_negated() {
-        let pattern = HttpMockRegex(Regex::new(r"^Hello.*").unwrap());
-
-        let req_value = "Hello, world!".to_string();
-        assert!(!string_matches_regex(true, true, Some(&pattern), Some(&req_value)));
-
-        let req_value = "Goodbye, world!".to_string();
-        assert!(string_matches_regex(true, true, Some(&pattern), Some(&req_value)));
+        assert!(!string_matches_regex(true, &pattern, &req_value));
     }
 
     #[test]
@@ -1289,10 +647,10 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"^x-\D+$").unwrap());
 
         let req_value = "X-Abc".to_string();
-        assert!(string_matches_regex(false, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(false, &pattern, &req_value));
 
         let req_value = "x-123".to_string();
-        assert!(!string_matches_regex(false, false, Some(&pattern), Some(&req_value)));
+        assert!(!string_matches_regex(false, &pattern, &req_value));
     }
 
     #[test]
@@ -1300,7 +658,7 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"").unwrap());
 
         let req_value = "Anything".to_string();
-        assert!(string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(true, &pattern, &req_value));
     }
 
     #[test]
@@ -1308,7 +666,7 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"^Hello.*").unwrap());
 
         let req_value = "".to_string();
-        assert!(!string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
+        assert!(!string_matches_regex(true, &pattern, &req_value));
     }
 
     #[test]
@@ -1316,43 +674,7 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"").unwrap());
 
         let req_value = "".to_string();
-        assert!(string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_pattern() {
-        let req_value = "Hello, world!".to_string();
-        assert!(string_matches_regex(true, false, None, Some(&req_value)));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_request_value() {
-        let pattern = HttpMockRegex(Regex::new(r"^Hello.*").unwrap());
-
-        assert!(!string_matches_regex(true, false, Some(&pattern), None));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_pattern_and_request_value() {
-        assert!(string_matches_regex(true, false, None, None));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_pattern_negated() {
-        let req_value = "Hello, world!".to_string();
-        assert!(string_matches_regex(true, true, None, Some(&req_value)));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_request_value_negated() {
-        let pattern = HttpMockRegex(Regex::new(r"^Hello.*").unwrap());
-
-        assert!(string_matches_regex(true, true, Some(&pattern), None));
-    }
-
-    #[test]
-    fn test_string_matches_regex_none_pattern_and_request_value_negated() {
-        assert!(string_matches_regex(true, true, None, None));
+        assert!(string_matches_regex(true, &pattern, &req_value));
     }
 
     #[test]
@@ -1360,10 +682,10 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"^\d{3}-\d{2}-\d{4}$").unwrap());
 
         let req_value = "123-45-6789".to_string();
-        assert!(string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(true, &pattern, &req_value));
 
         let req_value = "123-45-678".to_string();
-        assert!(!string_matches_regex(true, false, Some(&pattern), Some(&req_value)));
+        assert!(!string_matches_regex(true, &pattern, &req_value));
     }
 
     #[test]
@@ -1371,21 +693,21 @@ mod string_matches_regex_tests {
         let pattern = HttpMockRegex(Regex::new(r"(?i)^hello.*").unwrap());
 
         let req_value = "Hello, world!".to_string();
-        assert!(string_matches_regex(false, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(false, &pattern, &req_value));
 
         let req_value = "hello, world!".to_string();
-        assert!(string_matches_regex(false, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(false, &pattern, &req_value));
 
         let req_value = "HELLO, WORLD!".to_string();
-        assert!(string_matches_regex(false, false, Some(&pattern), Some(&req_value)));
+        assert!(string_matches_regex(false, &pattern, &req_value));
     }
 }
 /// Computes the distance between a given string and a regex pattern based on whether the match is negated or not.
 ///
 /// # Arguments
 /// * `negated` - A boolean indicating whether the match should be negated.
-/// * `mock_value` - An optional reference to a `Pattern` containing the regex to match against.
-/// * `req_value` - An optional reference to a `String` representing the input string to be matched.
+/// * `mock_value` - The regex to match against.
+/// * `req_value` - The string to be matched, if the request has one.
 ///
 /// # Returns
 /// * `usize` - The computed distance. In the negated case, it returns the number of characters that did match the regex.
@@ -1393,27 +715,24 @@ mod string_matches_regex_tests {
 pub fn regex_string_distance(
     case_sensitive: bool,
     negated: bool,
-    mock_value: Option<&HttpMockRegex>,
-    req_value: Option<&String>,
+    mock_value: &HttpMockRegex,
+    req_value: Option<&str>,
 ) -> usize {
-    if mock_value.is_none() {
-        return 0;
-    }
-
-    if req_value.is_none() || req_value.unwrap().is_empty() {
-        let matches = string_matches_regex(case_sensitive, negated, mock_value, req_value);
-        return match matches {
-            true => 0,
-            false => mock_value.unwrap().0.as_str().len(),
+    let Some(text) = req_value.filter(|text| !text.is_empty()) else {
+        let matches = req_value.is_some_and(|text| string_matches_regex(case_sensitive, mock_value, text));
+        return if matches == negated {
+            mock_value.0.as_str().len()
+        } else {
+            0
         };
-    }
+    };
 
-    let rv = req_value.map_or("", |s| s.as_str());
-    let unmatched_len = regex_unmatched_length(rv, mock_value.unwrap());
+    let unmatched_len = regex_unmatched_length(text, mock_value);
 
-    match negated {
-        true => rv.len() - unmatched_len,
-        false => unmatched_len,
+    if negated {
+        text.len() - unmatched_len
+    } else {
+        unmatched_len
     }
 }
 
@@ -1425,88 +744,71 @@ mod regex_string_distance_tests {
     #[test]
     fn test_non_negated_full_match() {
         let pattern = HttpMockRegex(Regex::new("a+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaaa");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 0);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, false, &pattern, req_value), 0);
     }
 
     #[test]
     fn test_negated_full_match() {
         let pattern = HttpMockRegex(Regex::new("a+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaaa");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, true, mock_value, req_value), 4);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, true, &pattern, req_value), 4);
     }
 
     #[test]
     fn test_non_negated_partial_match() {
         let pattern = HttpMockRegex(Regex::new("a+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaabbb");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 3);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, false, &pattern, req_value), 3);
     }
 
     #[test]
     fn test_negated_partial_match() {
         let pattern = HttpMockRegex(Regex::new("a+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaaabbb");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, true, mock_value, req_value), 4);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, true, &pattern, req_value), 4);
     }
 
     #[test]
     fn test_non_negated_no_match() {
         let pattern = HttpMockRegex(Regex::new("c+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaabbb");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 6);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, false, &pattern, req_value), 6);
     }
 
     #[test]
     fn test_negated_no_match() {
         let pattern = HttpMockRegex(Regex::new("c+").unwrap());
-        let mock_value = Some(&pattern);
         let req_value_str = String::from("aaabbb");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, true, mock_value, req_value), 0);
+        let req_value = Some(req_value_str.as_str());
+        assert_eq!(regex_string_distance(true, true, &pattern, req_value), 0);
     }
 
     #[test]
     fn test_no_req_value() {
         let pattern = HttpMockRegex(Regex::new("a+").unwrap());
-        let mock_value = Some(&pattern);
-        let req_value: Option<&String> = None;
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 2);
-    }
-
-    #[test]
-    fn test_no_mock_value() {
-        let mock_value: Option<&HttpMockRegex> = None;
-        let req_value_str = String::from("aaabbb");
-        let req_value = Some(&req_value_str);
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 0);
+        let req_value = None;
+        assert_eq!(regex_string_distance(true, false, &pattern, req_value), 2);
     }
 
     #[test]
     fn test_empty_rv_non_negated_match() {
         let pattern = HttpMockRegex(Regex::new(".*").unwrap());
-        let mock_value = Some(&pattern);
-        let req_value: Option<&String> = None;
-        assert_eq!(regex_string_distance(true, false, mock_value, req_value), 2);
+        let req_value = None;
+        assert_eq!(regex_string_distance(true, false, &pattern, req_value), 2);
     }
 
     #[test]
     fn test_empty_rv_non_negated_no_match() {
         let pattern = HttpMockRegex(Regex::new(".+").unwrap());
-        let mock_value = Some(&pattern);
-        let req_value: Option<&String> = None; // This will make rv empty
+        let req_value = None; // This will make rv empty
         assert_eq!(
-            regex_string_distance(true, false, mock_value, req_value),
+            regex_string_distance(true, false, &pattern, req_value),
             pattern.0.as_str().len()
         );
     }
@@ -1514,13 +816,12 @@ mod regex_string_distance_tests {
     #[test]
     fn test_empty_rv_negated_match() {
         let pattern = HttpMockRegex(Regex::new(".*").unwrap());
-        let mock_value = Some(&pattern);
-        let req_value: Option<&String> = None;
+        let req_value = None;
 
         assert_eq!(
             // When request does not have any value, it is never a match. Since we have "negate=true",
             // it is a match. Hence, distance is 0.
-            regex_string_distance(true, true, mock_value, req_value),
+            regex_string_distance(true, true, &pattern, req_value),
             0
         );
     }
@@ -1528,9 +829,8 @@ mod regex_string_distance_tests {
     #[test]
     fn test_empty_rv_negated_no_match() {
         let pattern = HttpMockRegex(Regex::new(".+").unwrap());
-        let mock_value = Some(&pattern);
-        let req_value: Option<&String> = None;
+        let req_value = None;
         // Body does not match, but negated = true, so its a match, hence distance is a 0.
-        assert_eq!(regex_string_distance(true, true, mock_value, req_value), 0);
+        assert_eq!(regex_string_distance(true, true, &pattern, req_value), 0);
     }
 }

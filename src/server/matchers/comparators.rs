@@ -1,30 +1,31 @@
-use std::{borrow::Cow, fmt::Display, sync::Arc};
+use std::fmt::Display;
 
 use assert_json_diff::{CompareMode, Config, assert_json_matches_no_panic};
 use serde_json::Value;
 
 use crate::{
-    common::{
-        data::{HttpMockRegex, HttpMockRequest},
-        util::HttpMockBytes,
-    },
-    server::matchers::{
-        comparison,
-        comparison::{
-            distance_for, distance_for_prefix, distance_for_substring, distance_for_suffix, hostname_equals,
-            regex_unmatched_length, string_distance, string_equals, string_has_prefix, string_has_suffix,
-            string_includes,
-        },
+    common::{data::HttpMockRegex, util::HttpMockBytes},
+    server::matchers::comparison::{
+        distance_for, distance_for_prefix, distance_for_substring, distance_for_suffix, distance_for_usize,
+        hostname_equals, regex_string_distance, regex_unmatched_length, string_distance, string_matches_regex,
     },
 };
 
+/// Compares an expected value with a value of the request.
+///
+/// A comparator only says whether two values match. Negating that, for methods like `path_not`, is
+/// up to the matcher, which tells the comparator about it where the report depends on it.
 pub trait ValueComparator {
     type Mock;
     type Request;
 
-    fn matches(&self, mock_value: Option<&Self::Mock>, req_value: Option<&Self::Request>) -> bool;
-    fn name(&self) -> &str;
-    fn distance(&self, mock_value: Option<&Self::Mock>, req_value: Option<&Self::Request>) -> usize;
+    fn matches(&self, mock_value: &Self::Mock, req_value: &Self::Request) -> bool;
+
+    /// What the comparison is called in a mismatch report.
+    fn name(&self, negated: bool) -> &'static str;
+
+    /// How far the request value is from matching or, if `negated`, from not matching.
+    fn distance(&self, negated: bool, mock_value: &Self::Mock, req_value: Option<&Self::Request>) -> usize;
 }
 
 /// A comparator whose values can be shown in a mismatch report.
@@ -32,521 +33,168 @@ pub trait PrintableComparator: ValueComparator<Mock: Display, Request: Display> 
 
 impl<C: ValueComparator<Mock: Display, Request: Display>> PrintableComparator for C {}
 
-#[derive(Default)]
-pub struct JsonEqualsComparator {}
+/// How two values are compared.
+#[derive(Clone, Copy)]
+enum Operation {
+    Equals,
+    Includes,
+    Prefix,
+    Suffix,
+}
 
-impl JsonEqualsComparator {
-    pub const fn new() -> Self {
-        Self {}
+impl Operation {
+    const fn name(self, negated: bool) -> &'static str {
+        match (self, negated) {
+            (Self::Equals, false) => "equals",
+            (Self::Equals, true) => "not equal to",
+            (Self::Includes, false) => "includes",
+            (Self::Includes, true) => "excludes",
+            (Self::Prefix, false) => "has prefix",
+            (Self::Prefix, true) => "prefix not",
+            (Self::Suffix, false) => "has suffix",
+            (Self::Suffix, true) => "suffix not",
+        }
     }
 }
 
-impl ValueComparator for JsonEqualsComparator {
-    type Mock = Value;
-    type Request = Value;
+pub struct StringComparator {
+    operation: Operation,
+    case_sensitive: bool,
+}
 
-    fn matches(&self, mock_value: Option<&Value>, req_value: Option<&Value>) -> bool {
-        match (mock_value, req_value) {
-            (None, _) => true,
-            (Some(_), None) => false,
-            (Some(mv), Some(rv)) => {
-                let config = Config::new(CompareMode::Strict);
-                assert_json_matches_no_panic(rv, mv, config).is_ok()
-            }
+impl StringComparator {
+    const fn new(operation: Operation) -> Self {
+        Self {
+            operation,
+            case_sensitive: true,
         }
     }
 
-    fn name(&self) -> &str {
-        "equals"
+    pub const fn equals() -> Self {
+        Self::new(Operation::Equals)
     }
 
-    fn distance(&self, mock_value: Option<&Value>, req_value: Option<&Value>) -> usize {
-        let mv_bytes = mock_value.map_or(Vec::new(), |v| v.to_string().into_bytes());
-        let rv_bytes = req_value.map_or(Vec::new(), |v| v.to_string().into_bytes());
-        distance_for(&mv_bytes, &rv_bytes)
-    }
-}
-
-pub struct JsonIncludesComparator {
-    pub negated: bool,
-}
-
-impl JsonIncludesComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
+    pub const fn includes() -> Self {
+        Self::new(Operation::Includes)
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
+    pub const fn prefix() -> Self {
+        Self::new(Operation::Prefix)
     }
-}
 
-impl ValueComparator for JsonIncludesComparator {
-    type Mock = Value;
-    type Request = Value;
+    pub const fn suffix() -> Self {
+        Self::new(Operation::Suffix)
+    }
 
-    fn matches(&self, mock_value: Option<&Value>, req_value: Option<&Value>) -> bool {
-        match (mock_value, req_value) {
-            (None, _) => true,
-            (Some(_), None) => self.negated,
-            (Some(mv), Some(rv)) => {
-                let config = Config::new(CompareMode::Inclusive);
-                let matches = assert_json_matches_no_panic(rv, mv, config).is_ok();
-                if self.negated { !matches } else { matches }
-            }
+    pub const fn ignore_case(self) -> Self {
+        Self {
+            case_sensitive: false,
+            ..self
         }
     }
+}
 
-    fn name(&self) -> &str {
-        if self.negated { "excludes" } else { "includes" }
-    }
+impl ValueComparator for StringComparator {
+    type Mock = String;
+    type Request = String;
 
-    fn distance(&self, mock_value: Option<&Value>, req_value: Option<&Value>) -> usize {
-        let mv_bytes = mock_value.map_or(Vec::new(), |v| v.to_string().into_bytes());
-        let rv_bytes = req_value.map_or(Vec::new(), |v| v.to_string().into_bytes());
-        let distance = distance_for(&mv_bytes, &rv_bytes);
+    fn matches(&self, mock_value: &String, req_value: &String) -> bool {
+        let compare = |mock_value: &str, req_value: &str| match self.operation {
+            Operation::Equals => req_value == mock_value,
+            Operation::Includes => req_value.contains(mock_value),
+            Operation::Prefix => req_value.starts_with(mock_value),
+            Operation::Suffix => req_value.ends_with(mock_value),
+        };
 
-        if self.negated {
-            std::cmp::max(mv_bytes.len(), rv_bytes.len()) - distance
+        if self.case_sensitive {
+            compare(mock_value, req_value)
         } else {
-            distance
-        }
-    }
-}
-
-pub struct HostEqualsComparator {
-    negated: bool,
-}
-
-impl HostEqualsComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for HostEqualsComparator {
-    type Mock = String;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-        hostname_equals(self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "not equal to" } else { "equals" }
-    }
-
-    fn distance(&self, mock_value: Option<&String>, req_value: Option<&String>) -> usize {
-        // negation is taken care of in matches!
-        if self.matches(mock_value, req_value) {
-            return 0;
-        }
-
-        string_distance(false, self.negated, mock_value, req_value)
-    }
-}
-
-pub struct StringEqualsComparator {
-    case_sensitive: bool,
-    negated: bool,
-}
-
-impl StringEqualsComparator {
-    pub const fn new() -> Self {
-        Self {
-            case_sensitive: true,
-            negated: false,
+            compare(&mock_value.to_lowercase(), &req_value.to_lowercase())
         }
     }
 
-    pub const fn ignore_case(self) -> Self {
-        Self {
-            case_sensitive: false,
-            ..self
-        }
+    fn name(&self, negated: bool) -> &'static str {
+        self.operation.name(negated)
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true, ..self }
-    }
-}
-
-impl ValueComparator for StringEqualsComparator {
-    type Mock = String;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-        string_equals(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "not equal to" } else { "equals" }
-    }
-
-    fn distance(&self, mock_value: Option<&String>, req_value: Option<&String>) -> usize {
-        string_distance(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-}
-
-pub struct StringIncludesComparator {
-    case_sensitive: bool,
-    negated: bool,
-}
-
-impl StringIncludesComparator {
-    pub const fn new() -> Self {
-        Self {
-            case_sensitive: true,
-            negated: false,
-        }
-    }
-
-    pub const fn ignore_case(self) -> Self {
-        Self {
-            case_sensitive: false,
-            ..self
-        }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true, ..self }
-    }
-}
-
-impl ValueComparator for StringIncludesComparator {
-    type Mock = String;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-        string_includes(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "excludes" } else { "includes" }
-    }
-
-    fn distance(&self, mock_value: Option<&String>, req_value: Option<&String>) -> usize {
-        let mock_slice = mock_value.as_ref().map(|s| s.as_str());
-        let req_slice = req_value.as_ref().map(|s| s.as_str());
-
-        distance_for_substring(self.case_sensitive, self.negated, mock_slice, req_slice)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_distance_mock_shorter_than_req() {
-        let binding1 = "hello".to_string();
-        let mock_value = Some(&binding1);
-        let binding2 = "hello world".to_string();
-        let req_value = Some(&binding2);
-
-        let comparator = StringIncludesComparator {
-            case_sensitive: true,
-            negated: false,
+    fn distance(&self, negated: bool, mock_value: &String, req_value: Option<&String>) -> usize {
+        let distance = match self.operation {
+            Operation::Equals => string_distance,
+            Operation::Includes => distance_for_substring,
+            Operation::Prefix => distance_for_prefix,
+            Operation::Suffix => distance_for_suffix,
         };
-        assert_eq!(comparator.distance(mock_value, req_value), 6); // Assuming "hello" vs "hello world"
-    }
-
-    #[test]
-    fn test_distance_mock_equal_size_different() {
-        let binding1 = "hello".to_string();
-        let mock_value = Some(&binding1);
-        let binding2 = "world".to_string();
-        let req_value = Some(&binding2);
-
-        let comparator = StringIncludesComparator {
-            case_sensitive: true,
-            negated: false,
-        };
-        assert_eq!(comparator.distance(mock_value, req_value), 4); // Assuming "hello" vs "world"
-    }
-
-    #[test]
-    fn test_distance_exact_match() {
-        let binding1 = "hello".to_string();
-        let mock_value = Some(&binding1);
-        let binding2 = "hello".to_string();
-        let req_value = Some(&binding2);
-
-        let comparator = StringIncludesComparator {
-            case_sensitive: true,
-            negated: false,
-        };
-        assert_eq!(comparator.distance(mock_value, req_value), 0); // Exact match
+        distance(
+            self.case_sensitive,
+            negated,
+            mock_value,
+            req_value.map_or("", String::as_str),
+        )
     }
 }
 
-pub struct StringPrefixComparator {
-    case_sensitive: bool,
-    negated: bool,
+pub struct BytesComparator {
+    operation: Operation,
 }
 
-impl StringPrefixComparator {
-    pub const fn new() -> Self {
+impl BytesComparator {
+    pub const fn equals() -> Self {
         Self {
-            case_sensitive: true,
-            negated: false,
+            operation: Operation::Equals,
         }
     }
 
-    pub const fn ignore_case(self) -> Self {
+    pub const fn includes() -> Self {
         Self {
-            case_sensitive: false,
-            ..self
+            operation: Operation::Includes,
         }
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true, ..self }
-    }
-}
-
-impl ValueComparator for StringPrefixComparator {
-    type Mock = String;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-        string_has_prefix(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "prefix not" } else { "has prefix" }
-    }
-
-    fn distance(&self, mock_value: Option<&String>, req_value: Option<&String>) -> usize {
-        distance_for_prefix(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-}
-
-pub struct StringSuffixComparator {
-    case_sensitive: bool,
-    negated: bool,
-}
-
-impl StringSuffixComparator {
-    pub const fn new() -> Self {
+    pub const fn prefix() -> Self {
         Self {
-            case_sensitive: true,
-            negated: false,
+            operation: Operation::Prefix,
         }
     }
 
-    pub const fn ignore_case(self) -> Self {
+    pub const fn suffix() -> Self {
         Self {
-            case_sensitive: false,
-            ..self
-        }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true, ..self }
-    }
-}
-
-impl ValueComparator for StringSuffixComparator {
-    type Mock = String;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&String>, req_value: Option<&String>) -> bool {
-        string_has_suffix(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "suffix not" } else { "has suffix" }
-    }
-
-    fn distance(&self, mock_value: Option<&String>, req_value: Option<&String>) -> usize {
-        distance_for_suffix(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-}
-
-pub struct StringMatchesComparator {
-    case_sensitive: bool,
-    negated: bool,
-}
-
-impl StringMatchesComparator {
-    pub const fn new() -> Self {
-        Self {
-            case_sensitive: true,
-            negated: false,
-        }
-    }
-
-    pub const fn ignore_case(self) -> Self {
-        Self {
-            case_sensitive: false,
-            ..self
+            operation: Operation::Suffix,
         }
     }
 }
 
-impl ValueComparator for StringMatchesComparator {
-    type Mock = HttpMockRegex;
-    type Request = String;
-
-    fn matches(&self, mock_value: Option<&HttpMockRegex>, req_value: Option<&String>) -> bool {
-        comparison::string_matches_regex(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated {
-            "does not match regex"
-        } else {
-            "matches regex"
-        }
-    }
-
-    fn distance(&self, mock_value: Option<&HttpMockRegex>, req_value: Option<&String>) -> usize {
-        comparison::regex_string_distance(self.case_sensitive, self.negated, mock_value, req_value)
-    }
-}
-
-#[derive(Default)]
-pub struct BytesMatchesComparator {}
-
-impl BytesMatchesComparator {
-    pub const fn new() -> Self {
-        Self {}
-    }
-}
-
-impl ValueComparator for BytesMatchesComparator {
-    type Mock = HttpMockRegex;
-    type Request = HttpMockBytes;
-
-    fn matches(&self, mock_value: Option<&HttpMockRegex>, req_value: Option<&HttpMockBytes>) -> bool {
-        match (mock_value, req_value) {
-            (None, _) => true,
-            (Some(_), None) => false,
-            (Some(mv), Some(rv)) => mv.0.is_match(&rv.to_maybe_lossy_str()),
-        }
-    }
-
-    fn name(&self) -> &str {
-        "matches regex"
-    }
-
-    fn distance(&self, mock_value: Option<&HttpMockRegex>, req_value: Option<&HttpMockBytes>) -> usize {
-        let rv = match req_value {
-            Some(s) => s.to_maybe_lossy_str(),
-            None => Cow::Borrowed(""),
-        };
-
-        let default_pattern = HttpMockRegex(regex::Regex::new(".*").unwrap());
-
-        let mv = mock_value.unwrap_or(&default_pattern);
-
-        regex_unmatched_length(&rv, mv)
-    }
-}
-
-pub struct U16EqualsComparator {
-    negated: bool,
-}
-
-impl U16EqualsComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for U16EqualsComparator {
-    type Mock = u16;
-    type Request = u16;
-
-    fn matches(&self, mock_value: Option<&u16>, req_value: Option<&u16>) -> bool {
-        comparison::integer_equals(self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "not equal to" } else { "equals" }
-    }
-
-    fn distance(&self, mock_value: Option<&u16>, req_value: Option<&u16>) -> usize {
-        comparison::distance_for_usize(mock_value, req_value)
-    }
-}
-
-pub struct BytesEqualsComparator {
-    negated: bool,
-}
-
-impl BytesEqualsComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for BytesEqualsComparator {
+impl ValueComparator for BytesComparator {
     type Mock = HttpMockBytes;
     type Request = HttpMockBytes;
 
-    fn matches(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-        comparison::bytes_equals(self.negated, mock_value, req_value)
+    fn matches(&self, mock_value: &HttpMockBytes, req_value: &HttpMockBytes) -> bool {
+        let mock_value: &[u8] = mock_value.as_ref();
+        let req_value: &[u8] = req_value.as_ref();
+
+        match self.operation {
+            Operation::Equals => req_value == mock_value,
+            // `windows` panics for an empty value, which is part of every body.
+            Operation::Includes => {
+                mock_value.is_empty() || req_value.windows(mock_value.len()).any(|window| window == mock_value)
+            }
+            Operation::Prefix => req_value.starts_with(mock_value),
+            Operation::Suffix => req_value.ends_with(mock_value),
+        }
     }
 
-    fn name(&self) -> &str {
-        if self.negated { "not equal to" } else { "equals" }
+    fn name(&self, negated: bool) -> &'static str {
+        self.operation.name(negated)
     }
 
-    fn distance(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> usize {
-        let mock_slice = mock_value.as_ref().map(|mv| mv.to_bytes()).unwrap_or_default();
+    fn distance(&self, negated: bool, mock_value: &HttpMockBytes, req_value: Option<&HttpMockBytes>) -> usize {
+        let mock_value: &[u8] = mock_value.as_ref();
+        let req_value: &[u8] = req_value.map_or(&[], AsRef::as_ref);
 
-        let req_slice = req_value.as_ref().map(|rv| rv.to_bytes()).unwrap_or_default();
-
-        distance_for(mock_slice.as_ref(), req_slice.as_ref())
-    }
-}
-
-pub struct BytesIncludesComparator {
-    negated: bool,
-}
-
-impl BytesIncludesComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
-    }
-
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for BytesIncludesComparator {
-    type Mock = HttpMockBytes;
-    type Request = HttpMockBytes;
-
-    fn matches(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-        comparison::bytes_includes(self.negated, mock_value, req_value)
-    }
-
-    fn name(&self) -> &str {
-        if self.negated { "excludes" } else { "includes" }
-    }
-
-    fn distance(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> usize {
-        let mock_slice = mock_value.as_ref().map(|mv| mv.to_bytes()).unwrap_or_default();
-
-        let req_slice = req_value.as_ref().map(|rv| rv.to_bytes()).unwrap_or_default();
-
-        distance_for(mock_slice.as_ref(), req_slice.as_ref())
+        match self.operation {
+            Operation::Equals | Operation::Includes => distance_for(mock_value, req_value),
+            Operation::Prefix => bytes_affix_distance(negated, false, mock_value, req_value),
+            Operation::Suffix => bytes_affix_distance(negated, true, mock_value, req_value),
+        }
     }
 }
 
@@ -555,23 +203,9 @@ impl ValueComparator for BytesIncludesComparator {
 /// The mock slice is compared against a mock-length window of the request
 /// slice: the leading window for prefixes (`from_end = false`) and the
 /// trailing window for suffixes (`from_end = true`).
-fn bytes_affix_distance(
-    negated: bool,
-    from_end: bool,
-    mock_value: Option<&HttpMockBytes>,
-    req_value: Option<&HttpMockBytes>,
-) -> usize {
-    let mock_slice = mock_value.as_ref().map(|mv| mv.to_bytes()).unwrap_or_default();
-
-    let req_slice = req_value.as_ref().map(|rv| rv.to_bytes()).unwrap_or_default();
-
-    // If mock has no requirement, distance is always 0
-    if mock_value.is_none() || mock_slice.is_empty() {
-        return 0;
-    }
-
+fn bytes_affix_distance(negated: bool, from_end: bool, mock_slice: &[u8], req_slice: &[u8]) -> usize {
     // If request does not contain any data
-    if req_value.is_none() || req_slice.is_empty() {
+    if req_slice.is_empty() {
         return mock_slice.len();
     }
 
@@ -590,152 +224,150 @@ fn bytes_affix_distance(
     if negated { compared_window - distance } else { distance }
 }
 
-pub struct BytesPrefixComparator {
-    negated: bool,
-}
+pub struct JsonEqualsComparator;
 
-impl BytesPrefixComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
+impl ValueComparator for JsonEqualsComparator {
+    type Mock = Value;
+    type Request = Value;
+
+    fn matches(&self, mock_value: &Value, req_value: &Value) -> bool {
+        assert_json_matches_no_panic(req_value, mock_value, Config::new(CompareMode::Strict)).is_ok()
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for BytesPrefixComparator {
-    type Mock = HttpMockBytes;
-    type Request = HttpMockBytes;
-
-    fn matches(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-        comparison::bytes_has_prefix(self.negated, mock_value, req_value)
+    fn name(&self, negated: bool) -> &'static str {
+        Operation::Equals.name(negated)
     }
 
-    fn name(&self) -> &str {
-        if self.negated {
-            return "prefix not";
-        }
-
-        "has prefix"
-    }
-
-    fn distance(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> usize {
-        bytes_affix_distance(self.negated, false, mock_value, req_value)
+    fn distance(&self, negated: bool, mock_value: &Value, req_value: Option<&Value>) -> usize {
+        json_distance(negated, mock_value, req_value)
     }
 }
 
-pub struct BytesSuffixComparator {
-    negated: bool,
-}
+pub struct JsonIncludesComparator;
 
-impl BytesSuffixComparator {
-    pub const fn new() -> Self {
-        Self { negated: false }
+impl ValueComparator for JsonIncludesComparator {
+    type Mock = Value;
+    type Request = Value;
+
+    fn matches(&self, mock_value: &Value, req_value: &Value) -> bool {
+        assert_json_matches_no_panic(req_value, mock_value, Config::new(CompareMode::Inclusive)).is_ok()
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
-    }
-}
-
-impl ValueComparator for BytesSuffixComparator {
-    type Mock = HttpMockBytes;
-    type Request = HttpMockBytes;
-
-    fn matches(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> bool {
-        comparison::bytes_has_suffix(self.negated, mock_value, req_value)
+    fn name(&self, negated: bool) -> &'static str {
+        Operation::Includes.name(negated)
     }
 
-    fn name(&self) -> &str {
-        if self.negated { "suffix not" } else { "has suffix" }
-    }
-
-    fn distance(&self, mock_value: Option<&HttpMockBytes>, req_value: Option<&HttpMockBytes>) -> usize {
-        bytes_affix_distance(self.negated, true, mock_value, req_value)
+    fn distance(&self, negated: bool, mock_value: &Value, req_value: Option<&Value>) -> usize {
+        json_distance(negated, mock_value, req_value)
     }
 }
 
-#[derive(Default)]
-pub struct AnyValueComparator {}
-
-impl AnyValueComparator {
-    pub const fn new() -> Self {
-        Self {}
-    }
+fn json_distance(negated: bool, mock_value: &Value, req_value: Option<&Value>) -> usize {
+    let mock_value = mock_value.to_string();
+    let req_value = req_value.map_or(String::new(), Value::to_string);
+    string_distance(true, negated, &mock_value, &req_value)
 }
 
-impl ValueComparator for AnyValueComparator {
+pub struct HostEqualsComparator;
+
+impl ValueComparator for HostEqualsComparator {
     type Mock = String;
     type Request = String;
 
-    fn matches(&self, _: Option<&String>, _: Option<&String>) -> bool {
-        true
+    fn matches(&self, mock_value: &String, req_value: &String) -> bool {
+        hostname_equals(mock_value, req_value)
     }
 
-    fn name(&self) -> &str {
-        "any"
+    fn name(&self, negated: bool) -> &'static str {
+        Operation::Equals.name(negated)
     }
 
-    fn distance(&self, _: Option<&String>, _: Option<&String>) -> usize {
-        0
+    fn distance(&self, negated: bool, mock_value: &String, req_value: Option<&String>) -> usize {
+        string_distance(false, negated, mock_value, req_value.map_or("", String::as_str))
     }
 }
 
-pub struct FunctionMatchesRequestComparator {
-    negated: bool,
+pub struct U16EqualsComparator;
+
+impl ValueComparator for U16EqualsComparator {
+    type Mock = u16;
+    type Request = u16;
+
+    fn matches(&self, mock_value: &u16, req_value: &u16) -> bool {
+        mock_value == req_value
+    }
+
+    fn name(&self, negated: bool) -> &'static str {
+        Operation::Equals.name(negated)
+    }
+
+    fn distance(&self, _negated: bool, mock_value: &u16, req_value: Option<&u16>) -> usize {
+        distance_for_usize(Some(mock_value), req_value)
+    }
 }
 
-impl FunctionMatchesRequestComparator {
+pub struct StringMatchesComparator {
+    case_sensitive: bool,
+}
+
+impl StringMatchesComparator {
     pub const fn new() -> Self {
-        Self { negated: false }
+        Self { case_sensitive: true }
     }
 
-    pub const fn negated(self) -> Self {
-        Self { negated: true }
+    pub const fn ignore_case(self) -> Self {
+        Self { case_sensitive: false }
     }
 }
 
-impl ValueComparator for FunctionMatchesRequestComparator {
-    type Mock = Arc<dyn Fn(&HttpMockRequest) -> bool + 'static + Sync + Send>;
-    type Request = HttpMockRequest;
+impl ValueComparator for StringMatchesComparator {
+    type Mock = HttpMockRegex;
+    type Request = String;
 
-    fn matches(
-        &self,
-        mock_value: Option<&Arc<dyn Fn(&HttpMockRequest) -> bool + 'static + Sync + Send>>,
-        req_value: Option<&HttpMockRequest>,
-    ) -> bool {
-        let result = match (mock_value, req_value) {
-            (None, _) => true,
-            (Some(_), None) => self.negated,
-            (Some(mv), Some(rv)) => mv(rv),
-        };
-
-        if self.negated { !result } else { result }
+    fn matches(&self, mock_value: &HttpMockRegex, req_value: &String) -> bool {
+        string_matches_regex(self.case_sensitive, mock_value, req_value)
     }
 
-    fn name(&self) -> &str {
-        "matches"
+    fn name(&self, negated: bool) -> &'static str {
+        regex_name(negated)
     }
 
-    fn distance(
-        &self,
-        mock_value: Option<&Arc<dyn Fn(&HttpMockRequest) -> bool + 'static + Sync + Send>>,
-        req_value: Option<&HttpMockRequest>,
-    ) -> usize {
-        let result = match self.matches(mock_value, req_value) {
-            true => 0,
-            false => 1,
-        };
+    fn distance(&self, negated: bool, mock_value: &HttpMockRegex, req_value: Option<&String>) -> usize {
+        regex_string_distance(self.case_sensitive, negated, mock_value, req_value.map(String::as_str))
+    }
+}
 
-        if self.negated {
-            return match result {
-                0 => 1,
-                _ => 0,
-            };
+pub struct BytesMatchesComparator;
+
+impl ValueComparator for BytesMatchesComparator {
+    type Mock = HttpMockRegex;
+    type Request = HttpMockBytes;
+
+    fn matches(&self, mock_value: &HttpMockRegex, req_value: &HttpMockBytes) -> bool {
+        mock_value.0.is_match(&req_value.to_maybe_lossy_str())
+    }
+
+    fn name(&self, negated: bool) -> &'static str {
+        regex_name(negated)
+    }
+
+    fn distance(&self, negated: bool, mock_value: &HttpMockRegex, req_value: Option<&HttpMockBytes>) -> usize {
+        let req_value = req_value.map(HttpMockBytes::to_maybe_lossy_str).unwrap_or_default();
+        let unmatched_len = regex_unmatched_length(&req_value, mock_value);
+
+        if negated {
+            req_value.len() - unmatched_len
+        } else {
+            unmatched_len
         }
+    }
+}
 
-        result
+const fn regex_name(negated: bool) -> &'static str {
+    if negated {
+        "does not match regex"
+    } else {
+        "matches regex"
     }
 }
 
@@ -745,10 +377,10 @@ mod test {
     use serde_json::json;
 
     use crate::{
-        common::data::HttpMockRegex,
+        common::{data::HttpMockRegex, util::HttpMockBytes},
         server::matchers::comparators::{
-            AnyValueComparator, JsonEqualsComparator, JsonIncludesComparator, StringEqualsComparator,
-            StringIncludesComparator, StringMatchesComparator, ValueComparator,
+            BytesComparator, JsonEqualsComparator, JsonIncludesComparator, StringComparator, StringMatchesComparator,
+            ValueComparator,
         },
     };
 
@@ -761,9 +393,9 @@ mod test {
         expected_name: &str,
     ) {
         // Act
-        let match_result = comparator.matches(Some(v1), Some(v2));
-        let distance_result = comparator.distance(Some(v1), Some(v2));
-        let name_result = comparator.name();
+        let match_result = comparator.matches(v1, v2);
+        let distance_result = comparator.distance(false, v1, Some(v2));
+        let name_result = comparator.name(false);
 
         // Assert
         assert_eq!(match_result, expected_match);
@@ -774,7 +406,7 @@ mod test {
     #[test]
     fn json_equals_match() {
         run_test(
-            &JsonEqualsComparator::new(),
+            &JsonEqualsComparator,
             &json!({"name" : "Peter", "surname" : "Griffin"}),
             &json!({"name" : "Peter", "surname" : "Griffin"}),
             true,
@@ -786,7 +418,7 @@ mod test {
     #[test]
     fn json_equals_no_match() {
         run_test(
-            &JsonEqualsComparator::new(),
+            &JsonEqualsComparator,
             &json!({"name" : "Peter", "surname" : "Griffin"}),
             &json!({"name" : "Walter", "surname" : "White"}),
             false,
@@ -798,7 +430,7 @@ mod test {
     #[test]
     fn json_includes_match() {
         run_test(
-            &JsonIncludesComparator::new(),
+            &JsonIncludesComparator,
             &json!({ "other" : { "human" : { "surname" : "Griffin" }}}),
             &json!({ "name" : "Peter", "other" : { "human" : { "surname" : "Griffin" }}}),
             true,
@@ -810,7 +442,7 @@ mod test {
     #[test]
     fn json_includes_no_match() {
         run_test(
-            &JsonIncludesComparator::new(),
+            &JsonIncludesComparator,
             &json!({ "surname" : "Griffin" }),
             &json!({ "name" : "Peter", "other" : { "human" : { "surname" : "Griffin" }}}),
             false,
@@ -822,7 +454,7 @@ mod test {
     #[test]
     fn string_equals_match() {
         run_test(
-            &StringEqualsComparator::new(),
+            &StringComparator::equals(),
             &"test string".to_string(),
             &"test string".to_string(),
             true,
@@ -834,7 +466,7 @@ mod test {
     #[test]
     fn string_equals_no_match() {
         run_test(
-            &StringEqualsComparator::new(),
+            &StringComparator::equals(),
             &"test string".to_string(),
             &"not a test string".to_string(),
             false,
@@ -846,7 +478,7 @@ mod test {
     #[test]
     fn string_equals_case_insensitive_match() {
         run_test(
-            &StringEqualsComparator::new().ignore_case(),
+            &StringComparator::equals().ignore_case(),
             &"TEST string".to_string(),
             &"test STRING".to_string(),
             true,
@@ -858,7 +490,7 @@ mod test {
     #[test]
     fn string_includes_match() {
         run_test(
-            &StringIncludesComparator::new(),
+            &StringComparator::includes(),
             &"st st".to_string(),
             &"test string".to_string(),
             true,
@@ -870,7 +502,7 @@ mod test {
     #[test]
     fn string_includes_no_match() {
         run_test(
-            &StringIncludesComparator::new(),
+            &StringComparator::includes(),
             &"xxx".to_string(),
             &"yyy".to_string(),
             false,
@@ -882,7 +514,7 @@ mod test {
     #[test]
     fn string_includes_case_insensitive_match() {
         run_test(
-            &StringIncludesComparator::new().ignore_case(),
+            &StringComparator::includes().ignore_case(),
             &"ST st".to_string(),
             &"test STRING".to_string(),
             true,
@@ -915,15 +547,58 @@ mod test {
         );
     }
 
+    /// The expected value, the request value, and whether the request value equals, includes,
+    /// starts with and ends with the expected one.
+    const COMPARISONS: &[(&str, &str, [bool; 4])] = &[
+        ("hello", "hello", [true, true, true, true]),
+        ("hello", "hello world", [false, true, true, false]),
+        ("world", "hello world", [false, true, false, true]),
+        ("lo wo", "hello world", [false, true, false, false]),
+        ("World", "hello world", [false, false, false, false]),
+        ("hello world", "hello", [false, false, false, false]),
+        ("hello world", "world", [false, false, false, false]),
+        ("   b\n c", "a   b\n c  \ncd ef", [false, true, false, false]),
+        ("", "hello", [false, true, true, true]),
+        ("hello", "", [false, false, false, false]),
+        ("", "", [true, true, true, true]),
+    ];
+
     #[test]
-    fn any_value_match() {
-        run_test(
-            &AnyValueComparator::new(),
-            &"00000000".to_string(),
-            &"xxx".to_string(),
-            true,
-            0, // compute distance even if values match!
-            "any",
-        );
+    fn strings_and_bytes_compare_the_same() {
+        let strings = [
+            StringComparator::equals(),
+            StringComparator::includes(),
+            StringComparator::prefix(),
+            StringComparator::suffix(),
+        ];
+        let bytes = [
+            BytesComparator::equals(),
+            BytesComparator::includes(),
+            BytesComparator::prefix(),
+            BytesComparator::suffix(),
+        ];
+
+        for (mock, req, expected) in COMPARISONS {
+            let actual = strings.each_ref().map(|c| c.matches(&(*mock).into(), &(*req).into()));
+            assert_eq!(actual, *expected, "strings {mock:?} and {req:?}");
+
+            let actual = bytes
+                .each_ref()
+                .map(|c| c.matches(&HttpMockBytes::from(*mock), &HttpMockBytes::from(*req)));
+            assert_eq!(actual, *expected, "bytes {mock:?} and {req:?}");
+        }
+    }
+
+    #[test]
+    fn strings_can_ignore_case() {
+        let matches = |comparator: StringComparator, mock: &str| {
+            comparator.ignore_case().matches(&mock.into(), &"Hello World".into())
+        };
+
+        assert!(matches(StringComparator::equals(), "HELLO world"));
+        assert!(matches(StringComparator::includes(), "LO wo"));
+        assert!(matches(StringComparator::prefix(), "hELLO"));
+        assert!(matches(StringComparator::suffix(), "wORLD"));
+        assert!(!matches(StringComparator::suffix(), "hELLO"));
     }
 }
