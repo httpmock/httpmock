@@ -480,8 +480,8 @@ fn forward_request(rule: &ActiveForwardingRule, req: Request<Bytes>) -> Result<R
             let key =
                 http::HeaderName::from_str(key).map_err(|err| InvalidHeader(format!("invalid header key: {err}")))?;
 
-            let value =
-                HeaderValue::from_str(value).map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
+            let value = HeaderValue::from_bytes(value.as_bytes())
+                .map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
 
             req_parts.headers.append(key, value);
         }
@@ -502,8 +502,8 @@ fn proxy_request(rule: &ActiveProxyRule, mut req: Request<Bytes>) -> Result<Requ
             let key =
                 http::HeaderName::from_str(key).map_err(|err| InvalidHeader(format!("invalid header key: {err}")))?;
 
-            let value =
-                HeaderValue::from_str(value).map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
+            let value = HeaderValue::from_bytes(value.as_bytes())
+                .map_err(|err| InvalidHeader(format!("invalid header value: {err}")))?;
 
             headers.append(key, value);
         }
@@ -787,6 +787,29 @@ mod tests {
             let (proxied, _) = upstream_request(handler.handle(request("GET", "http://origin.test/")).unwrap());
 
             assert!(!proxied);
+        }
+
+        #[test]
+        fn rule_headers_accept_non_ascii_values() {
+            let request_header = vec![("x-name".to_string(), "Jürgen".to_string())];
+
+            let forwarding = handler();
+            forwarding.state.create_forwarding_rule(ForwardingRuleConfig {
+                target_base_url: "http://upstream.test".to_string(),
+                request_header: request_header.clone(),
+                ..Default::default()
+            });
+
+            let proxying = handler();
+            proxying.state.create_proxy_rule(ProxyRuleConfig {
+                request_header,
+                ..Default::default()
+            });
+
+            for handler in [forwarding, proxying] {
+                let (_, upstream) = upstream_request(handler.handle(request("GET", "http://origin.test/")).unwrap());
+                assert_eq!(upstream.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
+            }
         }
 
         #[test]
