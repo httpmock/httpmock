@@ -399,14 +399,7 @@ mod tests {
     use super::*;
 
     fn dummy_request() -> HttpMockRequest {
-        HttpMockRequest::new(
-            "http".to_string(),
-            "/test".to_string(),
-            "GET".to_string(),
-            Vec::new(),
-            "HTTP/1.1".to_string(),
-            HttpMockBytes::from(Bytes::new()),
-        )
+        http::Request::get("/test").body(()).unwrap().into()
     }
 
     #[test]

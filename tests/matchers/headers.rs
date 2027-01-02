@@ -146,6 +146,25 @@ fn header_count() {
     }
 }
 
+// Header values may contain any visible bytes, not only ASCII.
+#[test]
+fn non_ascii_header_value() {
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.header("x-name", "Jürgen");
+        then.status(200);
+    });
+
+    let response = reqwest::blocking::Client::new()
+        .get(server.url("/test"))
+        .header("x-name", "Jürgen".as_bytes())
+        .send()
+        .unwrap();
+
+    mock.assert();
+    assert_eq!(response.status(), 200);
+}
+
 fn generate_data() -> MultiValueMatcherTestSet<&'static str, &'static str, usize, &'static str> {
     MultiValueMatcherTestSet::generate("header", "Header Mismatch")
 }

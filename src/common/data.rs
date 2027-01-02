@@ -20,8 +20,6 @@ pub enum Error {
     HeaderDeserialization(String),
     #[error("cannot convert to/from static mock: {0}")]
     StaticMockConversion(String),
-    #[error("Cannot convert request to/from internal structure: {0}")]
-    RequestConversion(String),
     #[error("Response conversion error: {0}")]
     ResponseConversion(String),
 }
@@ -30,40 +28,18 @@ pub enum Error {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct HttpMockRequest {
     scheme: String,
-    uri: String,
-    method: String,
-    headers: Vec<(String, String)>,
-    version: String,
+    #[serde(with = "as_string")]
+    uri: http::Uri,
+    #[serde(with = "as_string")]
+    method: http::Method,
+    #[serde(with = "header_strings")]
+    headers: http::HeaderMap,
+    #[serde(with = "version_name")]
+    version: http::Version,
     body: HttpMockBytes,
 }
 
 impl HttpMockRequest {
-    pub(crate) fn new(
-        scheme: String,
-        uri: String,
-        method: String,
-        headers: Vec<(String, String)>,
-        version: String,
-        body: HttpMockBytes,
-    ) -> Self {
-        // TODO: Many fields from the struct are exposed as structures from http package to the user.
-        //  These values here are also converted to these http crate structures every call.
-        //  ==> Convert these values here into http crate structures and allow returning an error
-        //      here instead of "unwrap" all the time later (see functions below).
-        //      Convert into http crate structures once here and store the converted
-        //          values in the struct instance here rather than only String values everywhere.
-        //     This will require to make the HttpMockRequest serde compatible
-        //     (http types are not serializable by default).
-        Self {
-            scheme,
-            uri,
-            method,
-            headers,
-            version,
-            body,
-        }
-    }
-
     /// Parses and returns the URI of the request.
     ///
     /// # Attention
@@ -78,7 +54,7 @@ impl HttpMockRequest {
     ///
     /// An `http::Uri` object representing the full URI of the request.
     pub fn uri(&self) -> http::Uri {
-        self.uri.parse().unwrap()
+        self.uri.clone()
     }
 
     /// Parses the scheme from the request.
@@ -91,19 +67,14 @@ impl HttpMockRequest {
     ///
     /// A `String` representing the scheme of the request, either "https" or "http".
     pub fn scheme(&self) -> String {
-        let uri = self.uri();
-        if let Some(scheme) = uri.scheme() {
-            return scheme.to_string();
-        }
-
-        self.scheme.clone()
+        self.uri.scheme_str().unwrap_or(&self.scheme).to_string()
     }
 
-    /// Returns the URI of the request as a string slice.
+    /// Returns the URI of the request as a string.
     ///
     /// # Attention
     ///
-    /// - This method returns the full URI as a string slice.
+    /// - This method returns the full URI as a string.
     /// - The URI string returned by this method does not include the `Host` part. In HTTP/1.1,
     ///   the request line typically contains only the path and query, not the full URL with the host.
     /// - To retrieve the host, you should use the `host` method which extracts the `Host`
@@ -111,9 +82,9 @@ impl HttpMockRequest {
     ///
     /// # Returns
     ///
-    /// A string slice representing the full URI of the request.
-    pub fn uri_str(&self) -> &str {
-        self.uri.as_ref()
+    /// A string representing the full URI of the request.
+    pub fn uri_str(&self) -> String {
+        self.uri.to_string()
     }
 
     /// Returns the host that the request was sent to, based on the `Host` header or `:authority` pseudo-header.
@@ -132,7 +103,7 @@ impl HttpMockRequest {
     /// `None` if neither is found. An IPv6 address keeps its brackets, as in `[::1]`.
     pub fn host(&self) -> Option<String> {
         self.host_header()
-            .or_else(|| self.uri().authority().cloned())
+            .or_else(|| self.uri.authority().cloned())
             .map(|authority| authority.host().to_string())
     }
 
@@ -152,44 +123,37 @@ impl HttpMockRequest {
     pub fn port(&self) -> u16 {
         self.host_header()
             .and_then(|authority| authority.port_u16())
-            .or_else(|| self.uri().authority().and_then(|authority| authority.port_u16()))
+            .or_else(|| self.uri.authority()?.port_u16())
             .unwrap_or_else(|| if self.scheme() == "https" { 443 } else { 80 })
     }
 
     // The Host header (HTTP/1.1) as an authority. HTTP/2 and HTTP/3 carry it in the URI instead.
     fn host_header(&self) -> Option<http::uri::Authority> {
-        self.headers
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("host"))
-            .and_then(|(_, host)| host.parse().ok())
+        self.headers.get(http::header::HOST)?.as_bytes().try_into().ok()
     }
 
     pub fn method(&self) -> http::Method {
-        http::Method::from_bytes(self.method.as_bytes()).unwrap()
+        self.method.clone()
     }
 
     pub fn method_str(&self) -> &str {
-        self.method.as_ref()
+        self.method.as_str()
     }
 
     pub fn headers(&self) -> http::HeaderMap<http::HeaderValue> {
-        let mut header_map: http::HeaderMap<http::HeaderValue> = http::HeaderMap::new();
-        for (key, value) in &self.headers {
-            let header_name = http::HeaderName::from_bytes(key.as_bytes()).unwrap();
-            let header_value = http::HeaderValue::from_str(value).unwrap();
-
-            header_map.append(header_name, header_value);
-        }
-
-        header_map
+        self.headers.clone()
     }
 
-    pub fn headers_vec(&self) -> &Vec<(String, String)> {
-        self.headers.as_ref()
+    /// Returns the headers as strings. Bytes that aren't valid UTF-8 are replaced with `�`.
+    pub fn headers_vec(&self) -> Vec<(String, String)> {
+        self.headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
+            .collect()
     }
 
     pub fn query_params(&self) -> Vec<(String, String)> {
-        form_urlencoded::parse(self.uri().query().unwrap_or("").as_bytes())
+        form_urlencoded::parse(self.uri.query().unwrap_or("").as_bytes())
             .into_owned()
             .collect()
     }
@@ -200,7 +164,7 @@ impl HttpMockRequest {
     }
 
     pub fn query_param_length(&self) -> usize {
-        form_urlencoded::parse(self.uri().query().unwrap_or("").as_bytes()).count()
+        form_urlencoded::parse(self.uri.query().unwrap_or("").as_bytes()).count()
     }
 
     pub fn body(&self) -> &HttpMockBytes {
@@ -224,22 +188,16 @@ impl HttpMockRequest {
     }
 
     pub fn version(&self) -> http::Version {
-        VERSION_NAMES
-            .iter()
-            .find(|(_, name)| *name == self.version)
-            .map(|(version, _)| *version)
-            // Attention: This scenario is highly unlikely, so we panic here for the users
-            // convenience (user does not need to deal with errors for this reason alone).
-            .unwrap_or_else(|| panic!("unknown HTTP version: {:?}", self.version))
+        self.version
     }
 
     pub fn version_ref(&self) -> &str {
-        self.version.as_ref()
+        version_name::of(self.version)
     }
 
     #[cfg(feature = "cookies")]
     pub(crate) fn cookies(&self) -> Vec<(String, String)> {
-        self.headers().typed_get::<Cookie>().map_or_else(Vec::new, |cookie| {
+        self.headers.typed_get::<Cookie>().map_or_else(Vec::new, |cookie| {
             cookie
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -248,32 +206,80 @@ impl HttpMockRequest {
     }
 }
 
-// How a request stores its HTTP version. These are the names `http` prints with `Debug`, which
-// the strings came from before, so serialized requests keep the same format.
-const VERSION_NAMES: [(http::Version, &str); 5] = [
-    (http::Version::HTTP_09, "HTTP/0.9"),
-    (http::Version::HTTP_10, "HTTP/1.0"),
-    (http::Version::HTTP_11, "HTTP/1.1"),
-    (http::Version::HTTP_2, "HTTP/2.0"),
-    (http::Version::HTTP_3, "HTTP/3.0"),
-];
+/// (De)serializes a URI or method as a string.
+mod as_string {
+    use std::{fmt::Display, str::FromStr};
 
-fn version_name(version: http::Version) -> String {
-    VERSION_NAMES
-        .iter()
-        .find(|(known, _)| *known == version)
-        .map_or_else(|| format!("{version:?}"), |(_, name)| name.to_string())
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<T: Display, S: Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(value)
+    }
+
+    pub fn deserialize<'de, T: FromStr<Err: Display>, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {
+        String::deserialize(deserializer)?.parse().map_err(Error::custom)
+    }
 }
 
-fn http_headers_to_vec<T>(req: &http::Request<T>) -> Result<Vec<(String, String)>, Error> {
-    req.headers()
-        .iter()
-        .map(|(name, value)| {
-            // Attempt to convert the HeaderValue to a &str, returning an error if it fails.
-            let value_str = value.to_str().map_err(|e| Error::RequestConversion(e.to_string()))?;
-            Ok((name.as_str().to_string(), value_str.to_string()))
-        })
-        .collect()
+/// (De)serializes headers as pairs of strings.
+mod header_strings {
+    use http::{HeaderMap, HeaderName, HeaderValue};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(headers: &HeaderMap, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes()))),
+        )
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HeaderMap, D::Error> {
+        Vec::<(String, String)>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(name, value)| {
+                let name = name.parse::<HeaderName>().map_err(Error::custom)?;
+                let value = HeaderValue::from_bytes(value.as_bytes()).map_err(Error::custom)?;
+                Ok((name, value))
+            })
+            .collect()
+    }
+}
+
+/// (De)serializes an HTTP version as the name `http` prints with `Debug`.
+mod version_name {
+    use http::Version;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    const NAMES: [(Version, &str); 5] = [
+        (Version::HTTP_09, "HTTP/0.9"),
+        (Version::HTTP_10, "HTTP/1.0"),
+        (Version::HTTP_11, "HTTP/1.1"),
+        (Version::HTTP_2, "HTTP/2.0"),
+        (Version::HTTP_3, "HTTP/3.0"),
+    ];
+
+    pub fn of(version: Version) -> &'static str {
+        NAMES
+            .iter()
+            .find(|(known, _)| *known == version)
+            .map(|(_, name)| *name)
+            .unwrap_or_else(|| panic!("unknown HTTP version: {version:?}"))
+    }
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+    pub fn serialize<S: Serializer>(version: &Version, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(of(*version))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Version, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(version, _)| *version)
+            .ok_or_else(|| Error::custom(format!("unknown HTTP version: {name}")))
+    }
 }
 
 // The scheme the server received the request with, which a request built elsewhere doesn't carry.
@@ -294,18 +300,14 @@ where
     type Error = Error;
 
     fn try_from(value: &http::Request<B>) -> Result<Self, Self::Error> {
-        let headers = http_headers_to_vec(value)?;
-
-        let body = value.body().clone().into();
-
-        Ok(HttpMockRequest::new(
-            request_scheme(value),
-            value.uri().to_string(),
-            value.method().to_string(),
-            headers,
-            version_name(value.version()),
-            body,
-        ))
+        Ok(Self {
+            scheme: request_scheme(value),
+            uri: value.uri().clone(),
+            method: value.method().clone(),
+            headers: value.headers().clone(),
+            version: value.version(),
+            body: value.body().clone().into(),
+        })
     }
 }
 
@@ -315,69 +317,39 @@ where
 {
     fn from(req: http::Request<B>) -> Self {
         let scheme = request_scheme(&req);
-        let headers = http_headers_to_vec(&req).expect("invalid headers in http::Request");
         let (parts, body) = req.into_parts();
-
-        HttpMockRequest::new(
+        Self {
             scheme,
-            parts.uri.to_string(),
-            parts.method.to_string(),
-            headers,
-            version_name(parts.version),
-            body.into(),
-        )
+            uri: parts.uri,
+            method: parts.method,
+            headers: parts.headers,
+            version: parts.version,
+            body: body.into(),
+        }
     }
 }
 
 impl From<&HttpMockRequest> for http::Request<Bytes> {
     fn from(req: &HttpMockRequest) -> Self {
-        let mut builder = http::Request::builder()
-            .method(req.method())
-            .uri(req.uri())
-            .version(req.version());
-
-        for (k, v) in req.headers() {
-            builder = builder.header(k.map_or(String::new(), |v| v.to_string()), v)
-        }
-
-        builder
-            .body(req.body().to_bytes())
-            .expect("failed to convert HttpMockRequest into http::Request<Bytes>")
+        let mut request = http::Request::new(req.body_bytes());
+        *request.method_mut() = req.method();
+        *request.uri_mut() = req.uri();
+        *request.version_mut() = req.version();
+        *request.headers_mut() = req.headers();
+        request
     }
 }
 
 impl From<&HttpMockRequest> for http::Request<String> {
     fn from(req: &HttpMockRequest) -> Self {
-        let mut builder = http::Request::builder()
-            .method(req.method())
-            .uri(req.uri())
-            .version(req.version());
-
-        for (k, v) in req.headers() {
-            builder = builder.header(k.map_or(String::new(), |v| v.to_string()), v)
-        }
-
-        let body = String::from_utf8(req.body_vec()).expect("request body is not valid UTF-8");
-        builder
-            .body(body)
-            .expect("failed to convert HttpMockRequest into http::Request<String>")
+        req.to_http_request()
+            .map(|body| String::from_utf8(body.into()).expect("request body is not valid UTF-8"))
     }
 }
 
 impl From<&HttpMockRequest> for http::Request<()> {
     fn from(req: &HttpMockRequest) -> Self {
-        let mut builder = http::Request::builder()
-            .method(req.method())
-            .uri(req.uri())
-            .version(req.version());
-
-        for (k, v) in req.headers() {
-            builder = builder.header(k.map_or(String::new(), |v| v.to_string()), v)
-        }
-
-        builder
-            .body(())
-            .expect("failed to convert HttpMockRequest into http::Request<()>")
+        req.to_http_request().map(|_| ())
     }
 }
 
@@ -583,6 +555,62 @@ mod http_body_conversion_tests {
     }
 
     #[test]
+    fn repeated_headers_are_kept_in_every_http_request() {
+        let request: HttpMockRequest = http::Request::builder()
+            .header("x-a", "1")
+            .header("x-a", "2")
+            .body("body")
+            .unwrap()
+            .into();
+
+        let bytes = http::Request::<Bytes>::from(&request);
+        let string = http::Request::<String>::from(&request);
+        let empty = http::Request::<()>::from(&request);
+
+        assert_eq!(bytes.body(), "body");
+        assert_eq!(string.body(), "body");
+        for headers in [bytes.headers(), string.headers(), empty.headers()] {
+            assert_eq!(headers.get_all("x-a").iter().collect::<Vec<_>>(), ["1", "2"]);
+        }
+    }
+
+    #[test]
+    fn requests_are_serialized_as_strings() {
+        let request: HttpMockRequest = http::Request::post("/path?a=b")
+            .header("x-name", http::HeaderValue::from_bytes("Jürgen".as_bytes()).unwrap())
+            .body(())
+            .unwrap()
+            .into();
+
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["uri"], "/path?a=b");
+        assert_eq!(json["method"], "POST");
+        assert_eq!(json["version"], "HTTP/1.1");
+        assert_eq!(json["headers"], serde_json::json!([["x-name", "Jürgen"]]));
+
+        let restored: HttpMockRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.uri(), request.uri());
+        assert_eq!(restored.method(), request.method());
+        assert_eq!(restored.version(), request.version());
+        assert_eq!(restored.headers(), request.headers());
+    }
+
+    #[test]
+    fn header_strings_replace_invalid_utf8() {
+        let request: HttpMockRequest = http::Request::builder()
+            .header("x-binary", http::HeaderValue::from_bytes(b"a\x80").unwrap())
+            .body(())
+            .unwrap()
+            .into();
+
+        assert_eq!(request.headers()["x-binary"].as_bytes(), b"a\x80");
+        assert_eq!(
+            request.headers_vec(),
+            [("x-binary".to_string(), "a\u{fffd}".to_string())]
+        );
+    }
+
+    #[test]
     fn response_conversions_keep_non_ascii_header_values() {
         let response = http::Response::builder()
             .header("x-name", http::HeaderValue::from_bytes("Jürgen".as_bytes()).unwrap())
@@ -608,14 +636,12 @@ mod host_tests {
     use super::*;
 
     fn request_to(host: &str) -> HttpMockRequest {
-        HttpMockRequest::new(
-            "http".to_string(),
-            format!("http://{host}/"),
-            "GET".to_string(),
-            vec![("host".to_string(), host.to_string())],
-            "HTTP/1.1".to_string(),
-            HttpMockBytes::from(""),
-        )
+        http::Request::builder()
+            .uri(format!("http://{host}/"))
+            .header("host", host)
+            .body(())
+            .unwrap()
+            .into()
     }
 
     #[test]

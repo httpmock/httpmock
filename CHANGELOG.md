@@ -25,6 +25,19 @@
   a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
   header.
 
+- `HttpMockRequest::uri_str` now returns a `String` and `HttpMockRequest::headers_vec` a
+  `Vec<(String, String)>`, instead of references
+  ([#273](https://github.com/httpmock/httpmock/pull/273)).
+
+### Changes
+
+- A request with a non-ASCII header value, like `Jürgen`, is now matched like any other instead of
+  getting a 500 ([#273](https://github.com/httpmock/httpmock/pull/273)).
+
+- Converting an `HttpMockRequest` into an `http::Request`, like `to_http_request` does, no longer
+  panics when the request has the same header more than once
+  ([#273](https://github.com/httpmock/httpmock/pull/273)).
+
 ## Version 0.9.2
 
 ### Changes
