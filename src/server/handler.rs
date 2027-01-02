@@ -305,32 +305,19 @@ impl Handler {
     }
 
     fn handle_read_mock(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let active_mock = self.state.read_mock(param("id", params)?);
-        let status_code = active_mock.as_ref().map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
-        response(status_code, active_mock)
+        ok_or_not_found(self.state.read_mock(param("id", params)?))
     }
 
     fn handle_delete_mock(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let deleted = self.state.delete_mock(param("id", params)?)?;
-        let status_code = if deleted {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::NOT_FOUND
-        };
-        response::<()>(status_code, None)
+        no_content_or_not_found(self.state.delete_mock(param("id", params)?)?)
     }
 
     fn handle_set_up_to_n_times(&self, params: &Path<'_, '_>, req: &Request<Bytes>) -> Result<Response<Bytes>, Error> {
         let config: UpToNTimesConfig = parse_json_body(req)?;
-        let updated = self
-            .state
-            .set_up_to_n_times(param("id", params)?, config.up_to_n_times)?;
-        let status_code = if updated {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::NOT_FOUND
-        };
-        response::<()>(status_code, None)
+        no_content_or_not_found(
+            self.state
+                .set_up_to_n_times(param("id", params)?, config.up_to_n_times)?,
+        )
     }
 
     fn handle_delete_all_mocks(&self) -> Result<Response<Bytes>, Error> {
@@ -345,9 +332,7 @@ impl Handler {
 
     fn handle_verify(&self, req: &Request<Bytes>) -> Result<Response<Bytes>, Error> {
         let requirements: RequestRequirements = parse_json_body(req)?;
-        let closest_match = self.state.verify(&requirements);
-        let status_code = closest_match.as_ref().map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
-        response(status_code, closest_match)
+        ok_or_not_found(self.state.verify(&requirements))
     }
 
     #[cfg_attr(
@@ -417,13 +402,7 @@ impl Handler {
     }
 
     fn handle_delete_forwarding_rule(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let deleted = self.state.delete_forwarding_rule(param("id", params)?);
-        let status_code = if deleted.is_some() {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::NOT_FOUND
-        };
-        response::<()>(status_code, None)
+        no_content_or_not_found(self.state.delete_forwarding_rule(param("id", params)?).is_some())
     }
 
     fn handle_delete_all_forwarding_rules(&self) -> Result<Response<Bytes>, Error> {
@@ -438,13 +417,7 @@ impl Handler {
     }
 
     fn handle_delete_proxy_rule(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let deleted = self.state.delete_proxy_rule(param("id", params)?);
-        let status_code = if deleted.is_some() {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::NOT_FOUND
-        };
-        response::<()>(status_code, None)
+        no_content_or_not_found(self.state.delete_proxy_rule(param("id", params)?).is_some())
     }
 
     fn handle_delete_all_proxy_rules(&self) -> Result<Response<Bytes>, Error> {
@@ -500,13 +473,7 @@ impl Handler {
     }
 
     fn handle_delete_recording(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let deleted = self.state.delete_recording(param("id", params)?);
-        let status_code = if deleted.is_some() {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::NOT_FOUND
-        };
-        response::<()>(status_code, None)
+        no_content_or_not_found(self.state.delete_recording(param("id", params)?).is_some())
     }
 
     fn handle_delete_all_recording_matchers(&self) -> Result<Response<Bytes>, Error> {
@@ -515,9 +482,7 @@ impl Handler {
     }
 
     fn handle_read_recording(&self, params: &Path<'_, '_>) -> Result<Response<Bytes>, Error> {
-        let rec = self.state.export_recording(param("id", params)?)?;
-        let status_code = rec.as_ref().map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
-        response(status_code, rec)
+        ok_or_not_found(self.state.export_recording(param("id", params)?)?)
     }
 
     fn handle_load_recording(&self, req: &Request<Bytes>) -> Result<Response<Bytes>, Error> {
@@ -543,6 +508,24 @@ where
     }
 
     Err(MissingParam)
+}
+
+fn no_content_or_not_found(found: bool) -> Result<Response<Bytes>, Error> {
+    let status = if found {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    response::<()>(status, None)
+}
+
+fn ok_or_not_found<T: Serialize>(body: Option<T>) -> Result<Response<Bytes>, Error> {
+    let status = if body.is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    response(status, body)
 }
 
 fn response<T>(status: StatusCode, body: Option<T>) -> Result<Response<Bytes>, Error>
