@@ -444,7 +444,7 @@ impl TryFrom<&HttpMockResponse> for http::Response<Bytes> {
                 let header_name = http::header::HeaderName::try_from(name.clone())
                     .map_err(|_| Error::ResponseConversion(format!("invalid header name: {name}")))?;
 
-                let header_value = http::header::HeaderValue::try_from(value.clone())
+                let header_value = http::header::HeaderValue::from_bytes(value.as_bytes())
                     .map_err(|_| Error::ResponseConversion(format!("invalid header value for '{name}': {value}")))?;
 
                 builder = builder.header(header_name, header_value);
@@ -470,8 +470,7 @@ where
         let mut headers = Vec::with_capacity(resp.headers().len());
         for (name, value) in resp.headers() {
             let name = name.as_str().to_string();
-            let val = value
-                .to_str()
+            let val = std::str::from_utf8(value.as_bytes())
                 .map_err(|_| Error::ResponseConversion(format!("non-utf8 header value for '{name}'")))?;
             headers.push((name, val.to_string()));
         }
@@ -498,8 +497,7 @@ where
             .map(|(name, value)| {
                 (
                     name.as_str().to_string(),
-                    value
-                        .to_str()
+                    std::str::from_utf8(value.as_bytes())
                         .unwrap_or_else(|_| panic!("non-UTF-8 value for response header '{name}'"))
                         .to_string(),
                 )
@@ -581,6 +579,19 @@ mod http_body_conversion_tests {
                 .into();
             assert_eq!(request.version(), version);
             assert_eq!(request.version_ref(), name);
+        }
+    }
+
+    #[test]
+    fn response_conversions_keep_non_ascii_header_values() {
+        let response = http::Response::builder()
+            .header("x-name", http::HeaderValue::from_bytes("Jürgen".as_bytes()).unwrap())
+            .body(())
+            .unwrap();
+
+        for mock_response in [HttpMockResponse::try_from(&response).unwrap(), response.into()] {
+            let response = http::Response::<Bytes>::try_from(mock_response).unwrap();
+            assert_eq!(response.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
         }
     }
 
@@ -710,9 +721,8 @@ impl TryFrom<&http::Response<Bytes>> for MockServerHttpResponse {
         let mut headers = Vec::with_capacity(value.headers().len());
 
         for (key, value) in value.headers() {
-            let value = value
-                .to_str()
-                .map_err(|err| Error::HeaderDeserialization(err.to_string()))?;
+            let value =
+                std::str::from_utf8(value.as_bytes()).map_err(|err| Error::HeaderDeserialization(err.to_string()))?;
 
             headers.push((key.as_str().to_string(), value.to_string()))
         }

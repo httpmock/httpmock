@@ -4,6 +4,10 @@
 
 ### Changes
 
+- Header values with non-ASCII characters, like `Jürgen`, work again in mock responses and in
+  forwarding and proxy rules. They failed with `http` 1.6.0. Responses with such a header can now
+  be recorded, too, and a `respond_with` closure can convert an `http::Response` that has one.
+
 - A panic in an `is_true` or `is_false` matcher no longer breaks the mock server for all later
   requests and for the next test that gets the same server from the pool.
 
