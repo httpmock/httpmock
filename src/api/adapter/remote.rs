@@ -10,7 +10,7 @@ use crate::common::data::{ActiveForwardingRule, ActiveProxyRule, ForwardingRuleC
 use crate::common::data::{ActiveRecording, RecordingRuleConfig};
 use crate::{
     api::adapter::{
-        MockServerAdapter, ServerAdapterError,
+        ServerAdapterError,
         ServerAdapterError::{
             InvalidMockDefinitionError, JsonDeserializationError, JsonSerializationError, UpstreamError,
         },
@@ -24,7 +24,7 @@ use crate::{
 };
 
 pub(in crate::api) struct RemoteMockServerAdapter {
-    addr: SocketAddr,
+    pub(super) addr: SocketAddr,
     http_client: Arc<HttpMockHttpClient>,
 }
 
@@ -144,22 +144,8 @@ impl RemoteMockServerAdapter {
 
         Ok((response.status(), response.body().clone()))
     }
-}
 
-impl MockServerAdapter for RemoteMockServerAdapter {
-    fn host(&self) -> String {
-        self.addr.ip().to_string()
-    }
-
-    fn port(&self) -> u16 {
-        self.addr.port()
-    }
-
-    fn address(&self) -> &SocketAddr {
-        &self.addr
-    }
-
-    async fn reset(&self) -> Result<(), ServerAdapterError> {
+    pub(super) async fn reset(&self) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,
             "state",
@@ -170,7 +156,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
         .await
     }
 
-    async fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, ServerAdapterError> {
+    pub(super) async fn create_mock(&self, mock: &MockDefinition) -> Result<ActiveMock, ServerAdapterError> {
         self.validate_request_requirements(&mock.request)?;
         self.validate_response(&mock.response)?;
 
@@ -180,7 +166,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
             .await
     }
 
-    async fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, ServerAdapterError> {
+    pub(super) async fn fetch_mock(&self, mock_id: usize) -> Result<ActiveMock, ServerAdapterError> {
         self.request_json(
             Method::GET,
             &format!("mocks/{mock_id}"),
@@ -191,7 +177,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
         .await
     }
 
-    async fn delete_mock(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) async fn delete_mock(&self, mock_id: usize) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,
             &format!("mocks/{mock_id}"),
@@ -202,7 +188,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
         .await
     }
 
-    async fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), ServerAdapterError> {
+    pub(super) async fn set_up_to_n_times(&self, mock_id: usize, count: usize) -> Result<(), ServerAdapterError> {
         let config = UpToNTimesConfig { up_to_n_times: count };
         let json = serde_json::to_string(&config).map_err(JsonSerializationError)?;
         let request = self.build_request(Method::PUT, &format!("mocks/{mock_id}/up_to_n_times"), Some(json))?;
@@ -233,7 +219,10 @@ impl MockServerAdapter for RemoteMockServerAdapter {
         Ok(())
     }
 
-    async fn verify(&self, requirements: &RequestRequirements) -> Result<Option<ClosestMatch>, ServerAdapterError> {
+    pub(super) async fn verify(
+        &self,
+        requirements: &RequestRequirements,
+    ) -> Result<Option<ClosestMatch>, ServerAdapterError> {
         let json = serde_json::to_string(requirements).map_err(JsonSerializationError)?;
 
         let request = self.build_request(Method::POST, "verify", Some(json))?;
@@ -257,7 +246,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "proxy")]
-    async fn create_forwarding_rule(
+    pub(super) async fn create_forwarding_rule(
         &self,
         config: ForwardingRuleConfig,
     ) -> Result<ActiveForwardingRule, ServerAdapterError> {
@@ -276,7 +265,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "proxy")]
-    async fn delete_forwarding_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) async fn delete_forwarding_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,
             &format!("forwarding_rules/{id}"),
@@ -288,7 +277,10 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "proxy")]
-    async fn create_proxy_rule(&self, config: ProxyRuleConfig) -> Result<ActiveProxyRule, ServerAdapterError> {
+    pub(super) async fn create_proxy_rule(
+        &self,
+        config: ProxyRuleConfig,
+    ) -> Result<ActiveProxyRule, ServerAdapterError> {
         self.validate_request_requirements(&config.request_requirements)?;
 
         let json = serde_json::to_string(&config).map_err(JsonSerializationError)?;
@@ -304,7 +296,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "proxy")]
-    async fn delete_proxy_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) async fn delete_proxy_rule(&self, id: usize) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,
             &format!("proxy_rules/{id}"),
@@ -316,7 +308,10 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "record")]
-    async fn create_recording(&self, config: RecordingRuleConfig) -> Result<ActiveRecording, ServerAdapterError> {
+    pub(super) async fn create_recording(
+        &self,
+        config: RecordingRuleConfig,
+    ) -> Result<ActiveRecording, ServerAdapterError> {
         self.validate_request_requirements(&config.request_requirements)?;
 
         let json = serde_json::to_string(&config).map_err(JsonSerializationError)?;
@@ -332,7 +327,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "record")]
-    async fn delete_recording(&self, id: usize) -> Result<(), ServerAdapterError> {
+    pub(super) async fn delete_recording(&self, id: usize) -> Result<(), ServerAdapterError> {
         self.request_empty(
             Method::DELETE,
             &format!("recordings/{id}"),
@@ -344,7 +339,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "record")]
-    async fn export_recording(&self, id: usize) -> Result<Option<Bytes>, ServerAdapterError> {
+    pub(super) async fn export_recording(&self, id: usize) -> Result<Option<Bytes>, ServerAdapterError> {
         let request = self.build_request(Method::GET, &format!("recordings/{id}"), None)?;
 
         let (status, body) = self.do_request_raw(request).await?;
@@ -362,7 +357,7 @@ impl MockServerAdapter for RemoteMockServerAdapter {
     }
 
     #[cfg(feature = "record")]
-    async fn create_mocks_from_recording(
+    pub(super) async fn create_mocks_from_recording(
         &self,
         recording_file_content: &str,
     ) -> Result<Vec<usize>, ServerAdapterError> {
