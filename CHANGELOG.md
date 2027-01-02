@@ -11,6 +11,9 @@
 - A panic in an `is_true` or `is_false` matcher no longer breaks the mock server for all later
   requests and for the next test that gets the same server from the pool.
 
+- Requests with non-ASCII characters in a header value, like `Jürgen`, no longer get a 500. Bytes
+  that aren't valid UTF-8 are replaced with `�` for matching.
+
 ## Version 0.9.2
 
 ### Changes

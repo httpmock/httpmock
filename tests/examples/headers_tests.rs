@@ -1,5 +1,5 @@
 use httpmock::prelude::*;
-use reqwest::blocking::Client;
+use reqwest::{blocking::Client, header::HeaderValue};
 
 #[test]
 fn headers_test() {
@@ -64,4 +64,31 @@ fn headers_test_header_count_regex() {
 
     // Assert: Verify that the mock was called at least once
     mock.assert();
+}
+
+#[test]
+fn non_ascii_request_header_test() {
+    let server = MockServer::start();
+    let utf8 = server.mock(|when, then| {
+        when.path("/utf8").header("x-name", "Jürgen");
+        then.status(200);
+    });
+    let latin1 = server.mock(|when, then| {
+        when.path("/latin1").header_exists("x-name");
+        then.status(200);
+    });
+
+    let client = Client::new();
+    for (path, value) in [("utf8", "Jürgen".as_bytes()), ("latin1", b"J\xfcrgen")] {
+        let response = client
+            .get(format!("http://{}/{path}", server.address()))
+            .header("x-name", HeaderValue::from_bytes(value).unwrap())
+            .send()
+            .unwrap();
+
+        assert_eq!(response.status(), 200, "{path}");
+    }
+
+    utf8.assert();
+    latin1.assert();
 }

@@ -153,7 +153,8 @@ fn build_mock_definition(
             if let Some(key) = key
                 && header_name_lowercase == key.to_string().to_lowercase()
             {
-                let value = value.to_str().map_err(|err| DataConversionError(err.to_string()))?;
+                let value =
+                    std::str::from_utf8(value.as_bytes()).map_err(|err| DataConversionError(err.to_string()))?;
                 headers.push((header_name.clone(), value.to_string()))
             }
         }
