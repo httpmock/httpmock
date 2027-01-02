@@ -20,7 +20,7 @@ use crate::api::{
     record::{Recording, RecordingRuleBuilder},
 };
 #[cfg(feature = "remote")]
-use crate::common::http::HttpMockHttpClient;
+use crate::common::http_client;
 use pollster::FutureExt;
 
 use crate::{
@@ -1349,14 +1349,14 @@ static REMOTE_SERVER_POOL_REF: LazyLock<Arc<Pool<ServerAdapter>>> = LazyLock::ne
 //  other HTTP clients (tested: isahc, surf). Curl seems to use OpenSSL by default,
 //  so this is not an option. Optimally, the HTTP client uses rustls to avoid the
 //  dependency on OpenSSL installed on the OS.
-static REMOTE_SERVER_CLIENT: LazyLock<Arc<HttpMockHttpClient>> = LazyLock::new(|| {
+static REMOTE_SERVER_CLIENT: LazyLock<Arc<http_client::Client>> = LazyLock::new(|| {
     let max_workers = read_env("HTTPMOCK_HTTP_CLIENT_WORKER_THREADS", "1")
         .parse::<usize>()
         .expect("Cannot parse environment variable HTTPMOCK_HTTP_CLIENT_WORKER_THREADS as an integer");
     let max_blocking_threads = read_env("HTTPMOCK_HTTP_CLIENT_MAX_BLOCKING_THREADS", "10")
         .parse::<usize>()
         .expect("Cannot parse environment variable HTTPMOCK_HTTP_CLIENT_MAX_BLOCKING_THREADS to an integer");
-    Arc::new(HttpMockHttpClient::new(Some(Arc::new(
+    Arc::new(http_client::Client::new(Some(Arc::new(
         runtime::new(max_workers, max_blocking_threads).unwrap(),
     ))))
 });

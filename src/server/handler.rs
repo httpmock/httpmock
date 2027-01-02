@@ -51,7 +51,7 @@ use crate::{
 use crate::{
     common::{
         data::{ForwardingRuleConfig, ProxyRuleConfig},
-        http::Error as HttpClientError,
+        http_client,
     },
     server::state::{ForwardingRule, ProxyRule},
 };
@@ -78,7 +78,7 @@ pub enum Error {
     // as in 0.9.0, since a new variant in the public `server::Error` would be a breaking change.
     #[cfg(feature = "proxy")]
     #[error("failed to send HTTP request: {0}")]
-    HttpClient(#[from] HttpClientError),
+    HttpClient(#[from] http_client::Error),
 }
 
 /// What the transport has to do for a request. The [`Handler`] decides this without doing any

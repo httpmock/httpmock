@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::{error::Error, sync::Arc};
 
 #[cfg(feature = "proxy")]
-use crate::common::http::HttpMockHttpClient;
+use crate::common::http_client;
 #[cfg(feature = "record")]
 use crate::server::persistence::read_static_mock_definitions;
 use crate::server::{
@@ -324,7 +324,7 @@ impl HttpMockServerBuilder {
                 https: self.https_config_builder.build()?,
             },
             #[cfg(feature = "proxy")]
-            Arc::new(HttpMockHttpClient::new(None)),
+            Arc::new(http_client::Client::new(None)),
         ))
     }
 }
