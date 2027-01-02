@@ -136,9 +136,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let scheme = scheme.try_into().expect("cannot convert scheme into a string");
-        self.with(|e| {
-            e.scheme = Some(scheme);
-        })
+        self.with(|e| e.scheme = Some(scheme))
     }
 
     /// Specifies a scheme (e.g., "https") that requests must not match for the mock server to respond.
@@ -185,9 +183,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let scheme = scheme.try_into().expect("cannot convert scheme into a string");
-        self.with(|e| {
-            e.scheme_not = Some(scheme);
-        })
+        self.with(|e| e.scheme_not = Some(scheme))
     }
 
     /// Sets the expected HTTP method for which the mock server should respond.
@@ -841,9 +837,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let path = path.try_into().expect("cannot convert path into a string");
-        self.with(|e| {
-            e.path = Some(path);
-        })
+        self.with(|e| e.path = Some(path))
     }
 
     /// Specifies the URL path that incoming requests must *not* match for the mock server to respond.
@@ -2820,9 +2814,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body<IntoString: Into<String>>(self, body: IntoString) -> Self {
-        self.with(|e| {
-            e.body = Some(HttpMockBytes::from(Bytes::from(body.into())));
-        })
+        self.with(|e| e.body = Some(HttpMockBytes::from(Bytes::from(body.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must not match the specified value.
@@ -3183,9 +3175,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn json_body<JsonValue: Into<Value>>(self, json_value: JsonValue) -> Self {
-        self.with(|e| {
-            e.json_body = Some(json_value.into());
-        })
+        self.with(|e| e.json_body = Some(json_value.into()))
     }
 
     /// Sets the expected JSON body using a serializable serde object.
@@ -4231,9 +4221,7 @@ impl Then {
     where
         <U16 as TryInto<u16>>::Error: std::fmt::Debug,
     {
-        self.with(|r| {
-            r.status = Some(status.try_into().expect("cannot parse status code to usize"));
-        })
+        self.with(|r| r.status = Some(status.try_into().expect("cannot parse status code to usize")))
     }
 
     /// Configures the HTTP response body that the mock server will return.
@@ -4273,9 +4261,7 @@ impl Then {
     /// assert_eq!(response.text().unwrap(), "ohi!");
     /// ```
     pub fn body<SliceRef: AsRef<[u8]>>(self, body: SliceRef) -> Self {
-        self.with(|r| {
-            r.body = Some(HttpMockBytes::from(Bytes::copy_from_slice(body.as_ref())));
-        })
+        self.with(|r| r.body = Some(HttpMockBytes::from(Bytes::copy_from_slice(body.as_ref()))))
     }
 
     /// Configures the HTTP response body with content loaded from a specified file on the mock server.
@@ -4390,9 +4376,7 @@ impl Then {
     /// assert_eq!(user["name"], "Hans");
     /// ```
     pub fn json_body<V: Into<Value>>(self, body: V) -> Self {
-        self.with(|r| {
-            r.body = Some(HttpMockBytes::from(Bytes::from(body.into().to_string())));
-        })
+        self.with(|r| r.body = Some(HttpMockBytes::from(Bytes::from(body.into().to_string()))))
     }
 
     /// Sets the JSON body that will be returned by the mock server using a serializable serde object.
@@ -4573,9 +4557,7 @@ impl Then {
             panic!("A delay higher than {max} milliseconds is not supported.")
         }
 
-        self.with(|r| {
-            r.delay = Some(duration.as_millis() as u64);
-        })
+        self.with(|r| r.delay = Some(duration.as_millis() as u64))
     }
 
     /// Limits the mock to serving up to `n` calls.
@@ -4631,9 +4613,7 @@ impl Then {
     /// healthy.assert_calls(1);
     /// ```
     pub fn up_to_n_times(self, n: usize) -> Self {
-        update_mutex(&self.up_to_n_times, |limit| {
-            *limit = Some(n);
-        });
+        update_mutex(&self.up_to_n_times, |limit| *limit = Some(n));
         self
     }
 
@@ -4829,8 +4809,6 @@ impl Then {
     where
         F: Fn(&HttpMockRequest) -> HttpMockResponse + Send + Sync + 'static,
     {
-        self.with(|r| {
-            r.respond_with = Some(Arc::new(f));
-        })
+        self.with(|r| r.respond_with = Some(Arc::new(f)))
     }
 }
