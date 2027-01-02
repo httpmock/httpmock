@@ -38,6 +38,11 @@ pub struct When {
 }
 
 impl When {
+    fn with(self, update: impl FnOnce(&mut RequestRequirements)) -> Self {
+        update_mutex(&self.expectations, update);
+        self
+    }
+
     /// Configures the mock server to respond to any incoming request, regardless of the URL path,
     /// query parameters, headers, or method.
     ///
@@ -131,10 +136,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let scheme = scheme.try_into().expect("cannot convert scheme into a string");
-        update_mutex(&self.expectations, |e| {
-            e.scheme = Some(scheme);
-        });
-        self
+        self.with(|e| e.scheme = Some(scheme))
     }
 
     /// Specifies a scheme (e.g., "https") that requests must not match for the mock server to respond.
@@ -181,10 +183,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let scheme = scheme.try_into().expect("cannot convert scheme into a string");
-        update_mutex(&self.expectations, |e| {
-            e.scheme_not = Some(scheme);
-        });
-        self
+        self.with(|e| e.scheme_not = Some(scheme))
     }
 
     /// Sets the expected HTTP method for which the mock server should respond.
@@ -231,8 +230,7 @@ impl When {
     {
         let method = method.try_into().expect("cannot convert method into httpmock::Method");
 
-        update_mutex(&self.expectations, |e| e.method = Some(method.to_string()));
-        self
+        self.with(|e| e.method = Some(method.to_string()))
     }
 
     /// Excludes the specified HTTP method from the requests the mock server will respond to.
@@ -274,11 +272,7 @@ impl When {
     /// The updated `When` instance to allow for method chaining.
     ///
     pub fn method_not<IntoMethod: Into<Method>>(self, method: IntoMethod) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.method_not, method.into().to_string())
-        });
-
-        self
+        self.with(|e| push_to(&mut e.method_not, method.into().to_string()))
     }
 
     /// Sets the expected host name. This constraint is especially useful when working with
@@ -321,8 +315,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| e.host = Some(host.into()));
-        self
+        self.with(|e| e.host = Some(host.into()))
     }
 
     /// Sets the host name that should **NOT** be responded for.
@@ -364,8 +357,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_not<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_not, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_not, host.into()))
     }
 
     /// Adds a substring to match within the request's host name.
@@ -417,8 +409,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_includes<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_contains, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_contains, host.into()))
     }
 
     /// Adds a substring that must not be present within the request's host name for the mock server to respond.
@@ -467,8 +458,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_excludes<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_excludes, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_excludes, host.into()))
     }
 
     /// Adds a prefix that the request's host name must start with for the mock server to respond.
@@ -515,8 +505,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_prefix<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_prefix, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_prefix, host.into()))
     }
 
     /// Adds a suffix that the request's host name must end with for the mock server to respond.
@@ -563,8 +552,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_suffix<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_suffix, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_suffix, host.into()))
     }
 
     /// Adds a prefix that the request's host name must *not* start with for the mock server to respond.
@@ -611,8 +599,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_prefix_not<IntoString: Into<String>>(self, prefix: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_prefix_not, prefix.into()));
-        self
+        self.with(|e| push_to(&mut e.host_prefix_not, prefix.into()))
     }
 
     /// Adds a suffix that the request's host name must *not* end with for the mock server to respond.
@@ -658,8 +645,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_suffix_not<IntoString: Into<String>>(self, host: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_suffix_not, host.into()));
-        self
+        self.with(|e| push_to(&mut e.host_suffix_not, host.into()))
     }
 
     /// Sets a regular expression pattern that the request's host name must match for the mock server to respond.
@@ -705,8 +691,7 @@ impl When {
     /// The updated `When` instance to enable method chaining.
     ///
     pub fn host_matches<IntoRegex: Into<Regex>>(self, regex: IntoRegex) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.host_matches, regex.into()));
-        self
+        self.with(|e| push_to(&mut e.host_matches, regex.into()))
     }
 
     /// Specifies the expected port number for incoming requests to match.
@@ -759,8 +744,7 @@ impl When {
     {
         let port: u16 = port.try_into().expect("Port value is out of range for u16");
 
-        update_mutex(&self.expectations, |e| e.port = Some(port));
-        self
+        self.with(|e| e.port = Some(port))
     }
 
     /// Specifies the port number that incoming requests must *not* match.
@@ -813,8 +797,7 @@ impl When {
     {
         let port: u16 = port.try_into().expect("Port value is out of range for u16");
 
-        update_mutex(&self.expectations, |e| push_to(&mut e.port_not, port));
-        self
+        self.with(|e| push_to(&mut e.port_not, port))
     }
 
     /// Specifies the expected URL path that incoming requests must match for the mock server to respond.
@@ -854,10 +837,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let path = path.try_into().expect("cannot convert path into a string");
-        update_mutex(&self.expectations, |e| {
-            e.path = Some(path);
-        });
-        self
+        self.with(|e| e.path = Some(path))
     }
 
     /// Specifies the URL path that incoming requests must *not* match for the mock server to respond.
@@ -899,8 +879,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let path = path.try_into().expect("cannot convert path into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_not, path));
-        self
+        self.with(|e| push_to(&mut e.path_not, path))
     }
 
     /// Specifies a substring that the URL path must contain for the mock server to respond.
@@ -940,8 +919,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let substring = substring.try_into().expect("cannot convert substring into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_includes, substring));
-        self
+        self.with(|e| push_to(&mut e.path_includes, substring))
     }
 
     /// Specifies a substring that the URL path must *not* contain for the mock server to respond.
@@ -981,8 +959,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let substring = substring.try_into().expect("cannot convert substring into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_excludes, substring));
-        self
+        self.with(|e| push_to(&mut e.path_excludes, substring))
     }
 
     /// Specifies a prefix that the URL path must start with for the mock server to respond.
@@ -1022,8 +999,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let prefix = prefix.try_into().expect("cannot convert prefix into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_prefix, prefix));
-        self
+        self.with(|e| push_to(&mut e.path_prefix, prefix))
     }
 
     /// Specifies a suffix that the URL path must end with for the mock server to respond.
@@ -1063,8 +1039,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let suffix = suffix.try_into().expect("cannot convert suffix into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_suffix, suffix));
-        self
+        self.with(|e| push_to(&mut e.path_suffix, suffix))
     }
 
     /// Specifies a prefix that the URL path must not start with for the mock server to respond.
@@ -1104,8 +1079,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let prefix = prefix.try_into().expect("cannot convert prefix into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_prefix_not, prefix));
-        self
+        self.with(|e| push_to(&mut e.path_prefix_not, prefix))
     }
 
     /// Specifies a suffix that the URL path must not end with for the mock server to respond.
@@ -1145,8 +1119,7 @@ impl When {
         <TryIntoString as TryInto<String>>::Error: std::fmt::Debug,
     {
         let suffix = suffix.try_into().expect("cannot convert suffix into string");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_suffix_not, suffix));
-        self
+        self.with(|e| push_to(&mut e.path_suffix_not, suffix))
     }
 
     /// Specifies a regular expression that the URL path must match for the mock server to respond.
@@ -1189,8 +1162,7 @@ impl When {
         <TryIntoRegex as TryInto<Regex>>::Error: std::fmt::Debug,
     {
         let regex = regex.try_into().expect("cannot convert provided value into regex");
-        update_mutex(&self.expectations, |e| push_to(&mut e.path_matches, regex));
-        self
+        self.with(|e| push_to(&mut e.path_matches, regex))
     }
 
     /// Specifies a required query parameter for the request.
@@ -1233,10 +1205,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param, (name.into(), value.into())))
     }
 
     /// This function ensures that the specified query parameter (key) does exist in the request URL,
@@ -1279,10 +1248,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_not, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_not, (name.into(), value.into())))
     }
 
     /// Specifies that a query parameter must be present in an HTTP request.
@@ -1320,8 +1286,7 @@ impl When {
     /// The updated `When` instance to allow method chaining for additional configuration.
     ///
     pub fn query_param_exists<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.query_param_exists, name.into()));
-        self
+        self.with(|e| push_to(&mut e.query_param_exists, name.into()))
     }
 
     /// Specifies that a query parameter must *not* be present in an HTTP request.
@@ -1359,8 +1324,7 @@ impl When {
     /// The updated `When` instance to allow method chaining for additional configuration.
     ///
     pub fn query_param_missing<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.query_param_missing, name.into()));
-        self
+        self.with(|e| push_to(&mut e.query_param_missing, name.into()))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must contain a specific substring for the request to match.
@@ -1405,10 +1369,7 @@ impl When {
         name: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_includes, (name.into(), substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_includes, (name.into(), substring.into())))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must not contain a specific substring for the request to match.
@@ -1453,11 +1414,7 @@ impl When {
         name: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_excludes, (name.into(), substring.into()))
-        });
-
-        self
+        self.with(|e| push_to(&mut e.query_param_excludes, (name.into(), substring.into())))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must start with a specific prefix for the request to match.
@@ -1501,10 +1458,7 @@ impl When {
         name: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_prefix, (name.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_prefix, (name.into(), prefix.into())))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must end with a specific suffix for the request to match.
@@ -1548,10 +1502,7 @@ impl When {
         name: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_suffix, (name.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_suffix, (name.into(), suffix.into())))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must not start with a specific prefix for the request to match.
@@ -1595,10 +1546,7 @@ impl When {
         name: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_prefix_not, (name.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_prefix_not, (name.into(), prefix.into())))
     }
 
     /// Specifies that a query parameter's value (**not** the key) must not end with a specific suffix for the request to match.
@@ -1642,10 +1590,7 @@ impl When {
         name: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_suffix_not, (name.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_suffix_not, (name.into(), suffix.into())))
     }
 
     /// Specifies that a query parameter must match a specific regular expression pattern for the key and another pattern for the value.
@@ -1689,10 +1634,7 @@ impl When {
         let key_regex = key_regex.into();
         let value_regex = value_regex.into();
 
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_matches, (key_regex, value_regex))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_matches, (key_regex, value_regex)))
     }
 
     /// Specifies that the count of query parameters with keys and values matching specific regular
@@ -1740,10 +1682,7 @@ impl When {
         let key_regex = key_regex.into();
         let value_regex = value_regex.into();
 
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.query_param_count, (key_regex, value_regex, expected_count))
-        });
-        self
+        self.with(|e| push_to(&mut e.query_param_count, (key_regex, value_regex, expected_count)))
     }
 
     /// Sets the expected HTTP header and its value for the request to match.
@@ -1787,10 +1726,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header, (name.into(), value.into())))
     }
 
     /// Sets the requirement that the HTTP request must not contain a specific header with the specified value.
@@ -1836,10 +1772,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_not, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_not, (name.into(), value.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header.
@@ -1878,8 +1811,7 @@ impl When {
     /// The updated `When` instance to allow method chaining for additional configuration.
     ///
     pub fn header_exists<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.header_exists, name.into()));
-        self
+        self.with(|e| push_to(&mut e.header_exists, name.into()))
     }
 
     /// Sets the requirement that the HTTP request must not contain a specific header.
@@ -1919,8 +1851,7 @@ impl When {
     /// The updated `When` instance to allow method chaining for additional configuration.
     ///
     pub fn header_missing<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.header_missing, name.into()));
-        self
+        self.with(|e| push_to(&mut e.header_missing, name.into()))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value contains a specified substring.
@@ -1966,10 +1897,7 @@ impl When {
         name: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_includes, (name.into(), substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_includes, (name.into(), substring.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value does not contain a specified substring.
@@ -2015,10 +1943,7 @@ impl When {
         name: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_excludes, (name.into(), substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_excludes, (name.into(), substring.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value starts with a specified prefix.
@@ -2064,10 +1989,7 @@ impl When {
         name: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_prefix, (name.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_prefix, (name.into(), prefix.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value ends with a specified suffix.
@@ -2113,10 +2035,7 @@ impl When {
         name: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_suffix, (name.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_suffix, (name.into(), suffix.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value does not start with a specified prefix.
@@ -2162,10 +2081,7 @@ impl When {
         name: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_prefix_not, (name.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_prefix_not, (name.into(), prefix.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose value does not end with a specified suffix.
@@ -2211,10 +2127,7 @@ impl When {
         name: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_suffix_not, (name.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_suffix_not, (name.into(), suffix.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific header whose key and value match the specified regular expressions.
@@ -2261,10 +2174,7 @@ impl When {
         key_regex: KeyString,
         value_regex: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_matches, (key_regex.into(), value_regex.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_matches, (key_regex.into(), value_regex.into())))
     }
 
     /// Sets the requirement that the HTTP request must contain a specific number of headers whose keys and values match specified patterns.
@@ -2326,10 +2236,7 @@ impl When {
         let key_pattern = key_pattern.try_into().expect("cannot convert key to regex");
         let value_pattern = value_pattern.try_into().expect("cannot convert value to regex");
 
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.header_count, (key_pattern, value_pattern, count))
-        });
-        self
+        self.with(|e| push_to(&mut e.header_count, (key_pattern, value_pattern, count)))
     }
 
     /// Sets the cookie that needs to exist in the HTTP request.
@@ -2374,10 +2281,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie, (name.into(), value.into())))
     }
 
     /// Sets the cookie that should not exist or should not have a specific value in the HTTP request.
@@ -2422,10 +2326,7 @@ impl When {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_not, (name.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_not, (name.into(), value.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist in the HTTP request.
@@ -2465,8 +2366,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn cookie_exists<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.cookie_exists, name.into()));
-        self
+        self.with(|e| push_to(&mut e.cookie_exists, name.into()))
     }
 
     /// Sets the requirement that a cookie with the specified name must not exist in the HTTP request.
@@ -2506,8 +2406,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn cookie_missing<IntoString: Into<String>>(self, name: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.cookie_missing, name.into()));
-        self
+        self.with(|e| push_to(&mut e.cookie_missing, name.into()))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must contain the specified substring.
@@ -2552,10 +2451,7 @@ impl When {
         name: KeyString,
         value_substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_includes, (name.into(), value_substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_includes, (name.into(), value_substring.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must not contain the specified substring.
@@ -2600,10 +2496,7 @@ impl When {
         name: KeyString,
         value_substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_excludes, (name.into(), value_substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_excludes, (name.into(), value_substring.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must start with the specified substring.
@@ -2648,10 +2541,7 @@ impl When {
         name: KeyString,
         value_prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_prefix, (name.into(), value_prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_prefix, (name.into(), value_prefix.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must end with the specified substring.
@@ -2696,10 +2586,7 @@ impl When {
         name: KeyString,
         value_suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_suffix, (name.into(), value_suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_suffix, (name.into(), value_suffix.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must not start with the specified substring.
@@ -2744,10 +2631,7 @@ impl When {
         name: KeyString,
         value_prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_prefix_not, (name.into(), value_prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_prefix_not, (name.into(), value_prefix.into())))
     }
 
     /// Sets the requirement that a cookie with the specified name must exist and its value must not end with the specified substring.
@@ -2792,10 +2676,7 @@ impl When {
         name: KeyString,
         value_suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_suffix_not, (name.into(), value_suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_suffix_not, (name.into(), value_suffix.into())))
     }
 
     /// Sets the requirement that a cookie with a name matching the specified regex must exist and its value must match the specified regex.
@@ -2841,10 +2722,7 @@ impl When {
         key_regex: KeyRegex,
         value_regex: ValueRegex,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_matches, (key_regex.into(), value_regex.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_matches, (key_regex.into(), value_regex.into())))
     }
 
     /// Sets the requirement that a cookie with a name and value matching the specified regexes must appear a specified number of times in the HTTP request.
@@ -2892,10 +2770,7 @@ impl When {
         value_regex: ValueRegex,
         count: usize,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.cookie_count, (key_regex.into(), value_regex.into(), count))
-        });
-        self
+        self.with(|e| push_to(&mut e.cookie_count, (key_regex.into(), value_regex.into(), count)))
     }
 
     /// Sets the required HTTP request body content.
@@ -2939,10 +2814,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body<IntoString: Into<String>>(self, body: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            e.body = Some(HttpMockBytes::from(Bytes::from(body.into())));
-        });
-        self
+        self.with(|e| e.body = Some(HttpMockBytes::from(Bytes::from(body.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must not match the specified value.
@@ -2982,10 +2854,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body_not<IntoString: Into<String>>(self, body: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_not, HttpMockBytes::from(Bytes::from(body.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_not, HttpMockBytes::from(Bytes::from(body.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must contain the specified substring.
@@ -3024,10 +2893,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body_includes<IntoString: Into<String>>(self, substring: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_includes, HttpMockBytes::from(Bytes::from(substring.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_includes, HttpMockBytes::from(Bytes::from(substring.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must not contain the specified substring.
@@ -3066,10 +2932,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body_excludes<IntoString: Into<String>>(self, substring: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_excludes, HttpMockBytes::from(Bytes::from(substring.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_excludes, HttpMockBytes::from(Bytes::from(substring.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must begin with the specified substring.
@@ -3108,10 +2971,7 @@ impl When {
     /// # Returns
     /// The updated `When` instance to allow method chaining for additional configuration.
     pub fn body_prefix<IntoString: Into<String>>(self, prefix: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_prefix, HttpMockBytes::from(Bytes::from(prefix.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_prefix, HttpMockBytes::from(Bytes::from(prefix.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must end with the specified substring.
@@ -3150,10 +3010,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn body_suffix<IntoString: Into<String>>(self, suffix: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_suffix, HttpMockBytes::from(Bytes::from(suffix.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_suffix, HttpMockBytes::from(Bytes::from(suffix.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must not begin with the specified substring.
@@ -3192,10 +3049,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn body_prefix_not<IntoString: Into<String>>(self, prefix: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_prefix_not, HttpMockBytes::from(Bytes::from(prefix.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_prefix_not, HttpMockBytes::from(Bytes::from(prefix.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must not end with the specified substring.
@@ -3234,10 +3088,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn body_suffix_not<IntoString: Into<String>>(self, suffix: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.body_suffix_not, HttpMockBytes::from(Bytes::from(suffix.into())))
-        });
-        self
+        self.with(|e| push_to(&mut e.body_suffix_not, HttpMockBytes::from(Bytes::from(suffix.into()))))
     }
 
     /// Sets the condition that the HTTP request body content must match the specified regular expression.
@@ -3276,8 +3127,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn body_matches<IntoRegex: Into<Regex>>(self, pattern: IntoRegex) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.body_matches, pattern.into()));
-        self
+        self.with(|e| push_to(&mut e.body_matches, pattern.into()))
     }
 
     /// Sets the condition that the HTTP request body content must match the specified JSON structure.
@@ -3325,10 +3175,7 @@ impl When {
     /// # Returns
     /// The updated `When’ instance to allow method chaining for additional configuration.
     pub fn json_body<JsonValue: Into<Value>>(self, json_value: JsonValue) -> Self {
-        update_mutex(&self.expectations, |e| {
-            e.json_body = Some(json_value.into());
-        });
-        self
+        self.with(|e| e.json_body = Some(json_value.into()))
     }
 
     /// Sets the expected JSON body using a serializable serde object.
@@ -3454,8 +3301,7 @@ impl When {
     /// Irrelevant attributes such as `parent_attribute` and `child.other_attribute` can be omitted.
     pub fn json_body_includes<IntoString: Into<String>>(self, partial: IntoString) -> Self {
         let value = Value::from_str(&partial.into()).expect("cannot convert JSON string to serde value");
-        update_mutex(&self.expectations, |e| push_to(&mut e.json_body_includes, value));
-        self
+        self.with(|e| push_to(&mut e.json_body_includes, value))
     }
 
     /// Sets the expected partial JSON body to ensure that specific content is not present within a larger JSON structure.
@@ -3521,8 +3367,7 @@ impl When {
     /// Irrelevant attributes such as `parent_attribute` and `child.other_attribute` in the example can be omitted.
     pub fn json_body_excludes<IntoString: Into<String>>(self, partial: IntoString) -> Self {
         let value = Value::from_str(&partial.into()).expect("cannot convert JSON string to serde value");
-        update_mutex(&self.expectations, |e| push_to(&mut e.json_body_excludes, value));
-        self
+        self.with(|e| push_to(&mut e.json_body_excludes, value))
     }
 
     /// Adds a key-value pair to the requirements for an `application/x-www-form-urlencoded` request body.
@@ -3574,10 +3419,7 @@ impl When {
         key: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple, (key.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple, (key.into(), value.into())))
     }
 
     /// Adds a key-value pair to the negative requirements for an `application/x-www-form-urlencoded` request body.
@@ -3628,10 +3470,7 @@ impl When {
         key: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_not, (key.into(), value.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_not, (key.into(), value.into())))
     }
 
     /// Sets a requirement for the existence of a key in an `application/x-www-form-urlencoded` request body.
@@ -3679,10 +3518,7 @@ impl When {
     /// `When`: Returns the modified `When` object with the new key existence requirement added to the
     /// `application/x-www-form-urlencoded` expectations.
     pub fn form_urlencoded_tuple_exists<IntoString: Into<String>>(self, key: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_exists, key.into())
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_exists, key.into()))
     }
 
     /// Sets a requirement that a key must be absent in an `application/x-www-form-urlencoded` request body.
@@ -3730,10 +3566,7 @@ impl When {
     /// `When`: Returns the modified `When` object with the new key absence requirement added to the
     /// `application/x-www-form-urlencoded` expectations.
     pub fn form_urlencoded_tuple_missing<IntoString: Into<String>>(self, key: IntoString) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_missing, key.into())
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_missing, key.into()))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must contain a specific substring.
@@ -3786,10 +3619,7 @@ impl When {
         key: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_includes, (key.into(), substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_includes, (key.into(), substring.into())))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must not contain a specific substring.
@@ -3841,10 +3671,7 @@ impl When {
         key: KeyString,
         substring: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_excludes, (key.into(), substring.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_excludes, (key.into(), substring.into())))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must start with a specific prefix.
@@ -3897,10 +3724,7 @@ impl When {
         key: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_prefix, (key.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_prefix, (key.into(), prefix.into())))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must not start with a specific prefix.
@@ -3953,10 +3777,7 @@ impl When {
         key: KeyString,
         prefix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_prefix_not, (key.into(), prefix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_prefix_not, (key.into(), prefix.into())))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must end with a specific suffix.
@@ -4009,10 +3830,7 @@ impl When {
         key: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_suffix, (key.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_suffix, (key.into(), suffix.into())))
     }
 
     /// Sets a requirement that a key's value in an `application/x-www-form-urlencoded` request body must not end with a specific suffix.
@@ -4065,10 +3883,7 @@ impl When {
         key: KeyString,
         suffix: ValueString,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
-            push_to(&mut e.form_urlencoded_tuple_suffix_not, (key.into(), suffix.into()))
-        });
-        self
+        self.with(|e| push_to(&mut e.form_urlencoded_tuple_suffix_not, (key.into(), suffix.into())))
     }
 
     /// Sets a requirement that a key-value pair in an `application/x-www-form-urlencoded` request body must match specific regular expressions.
@@ -4124,13 +3939,12 @@ impl When {
         key_regex: KeyRegex,
         value_regex: ValueRegex,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
+        self.with(|e| {
             push_to(
                 &mut e.form_urlencoded_tuple_matches,
                 (key_regex.into(), value_regex.into()),
             )
-        });
-        self
+        })
     }
 
     /// Sets a requirement for the number of times a key-value pair matching specific regular expressions appears in an `application/x-www-form-urlencoded` request body.
@@ -4190,13 +4004,12 @@ impl When {
         value_regex: ValueRegex,
         count: usize,
     ) -> Self {
-        update_mutex(&self.expectations, |e| {
+        self.with(|e| {
             push_to(
                 &mut e.form_urlencoded_tuple_count,
                 (key_regex.into(), value_regex.into(), count),
             )
-        });
-        self
+        })
     }
 
     /// Adds a custom matcher for expected HTTP requests. If this function returns true, the request
@@ -4273,8 +4086,7 @@ impl When {
     /// # Returns
     /// `When`: Returns the modified `When` object with the new custom matcher added to the expectations.
     pub fn is_true(self, matcher: impl Fn(&HttpMockRequest) -> bool + Sync + Send + 'static) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.is_true, Arc::new(matcher)));
-        self
+        self.with(|e| push_to(&mut e.is_true, Arc::new(matcher)))
     }
 
     /// Adds a custom matcher for expected HTTP requests. If this function returns false, the request
@@ -4312,8 +4124,7 @@ impl When {
     /// # Returns
     /// `When`: Returns the modified `When` object with the new custom matcher added to the expectations.
     pub fn is_false(self, matcher: impl Fn(&HttpMockRequest) -> bool + Sync + Send + 'static) -> Self {
-        update_mutex(&self.expectations, |e| push_to(&mut e.is_false, Arc::new(matcher)));
-        self
+        self.with(|e| push_to(&mut e.is_false, Arc::new(matcher)))
     }
 
     /// Applies a specified function to enhance or modify the `When` instance. This method allows for the
@@ -4371,6 +4182,11 @@ pub struct Then {
 }
 
 impl Then {
+    fn with(self, update: impl FnOnce(&mut MockServerHttpResponse)) -> Self {
+        update_mutex(&self.response_template, update);
+        self
+    }
+
     /// Configures the HTTP response status code that the mock server will return.
     ///
     /// # Parameters
@@ -4405,10 +4221,7 @@ impl Then {
     where
         <U16 as TryInto<u16>>::Error: std::fmt::Debug,
     {
-        update_mutex(&self.response_template, |r| {
-            r.status = Some(status.try_into().expect("cannot parse status code to usize"));
-        });
-        self
+        self.with(|r| r.status = Some(status.try_into().expect("cannot parse status code to usize")))
     }
 
     /// Configures the HTTP response body that the mock server will return.
@@ -4448,10 +4261,7 @@ impl Then {
     /// assert_eq!(response.text().unwrap(), "ohi!");
     /// ```
     pub fn body<SliceRef: AsRef<[u8]>>(self, body: SliceRef) -> Self {
-        update_mutex(&self.response_template, |r| {
-            r.body = Some(HttpMockBytes::from(Bytes::copy_from_slice(body.as_ref())));
-        });
-        self
+        self.with(|r| r.body = Some(HttpMockBytes::from(Bytes::copy_from_slice(body.as_ref()))))
     }
 
     /// Configures the HTTP response body with content loaded from a specified file on the mock server.
@@ -4566,10 +4376,7 @@ impl Then {
     /// assert_eq!(user["name"], "Hans");
     /// ```
     pub fn json_body<V: Into<Value>>(self, body: V) -> Self {
-        update_mutex(&self.response_template, |r| {
-            r.body = Some(HttpMockBytes::from(Bytes::from(body.into().to_string())));
-        });
-        self
+        self.with(|r| r.body = Some(HttpMockBytes::from(Bytes::from(body.into().to_string()))))
     }
 
     /// Sets the JSON body that will be returned by the mock server using a serializable serde object.
@@ -4691,10 +4498,7 @@ impl Then {
         name: KeyString,
         value: ValueString,
     ) -> Self {
-        update_mutex(&self.response_template, |r| {
-            push_to(&mut r.headers, (name.into(), value.into()))
-        });
-        self
+        self.with(|r| push_to(&mut r.headers, (name.into(), value.into())))
     }
 
     /// Sets a delay for the mock server response.
@@ -4753,10 +4557,7 @@ impl Then {
             panic!("A delay higher than {max} milliseconds is not supported.")
         }
 
-        update_mutex(&self.response_template, |r| {
-            r.delay = Some(duration.as_millis() as u64);
-        });
-        self
+        self.with(|r| r.delay = Some(duration.as_millis() as u64))
     }
 
     /// Limits the mock to serving up to `n` calls.
@@ -4812,9 +4613,7 @@ impl Then {
     /// healthy.assert_calls(1);
     /// ```
     pub fn up_to_n_times(self, n: usize) -> Self {
-        update_mutex(&self.up_to_n_times, |limit| {
-            *limit = Some(n);
-        });
+        update_mutex(&self.up_to_n_times, |limit| *limit = Some(n));
         self
     }
 
@@ -5010,9 +4809,6 @@ impl Then {
     where
         F: Fn(&HttpMockRequest) -> HttpMockResponse + Send + Sync + 'static,
     {
-        update_mutex(&self.response_template, |r| {
-            r.respond_with = Some(Arc::new(f));
-        });
-        self
+        self.with(|r| r.respond_with = Some(Arc::new(f)))
     }
 }
