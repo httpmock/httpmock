@@ -27,7 +27,7 @@ pub(super) struct State {
 
 impl HttpMockStateManager {
     pub(crate) fn create_recording(&self, config: RecordingRuleConfig) -> ActiveRecording {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let rec = ActiveRecording {
             id: state.recording.next_recording_id,
@@ -43,7 +43,7 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_recording(&self, id: usize) -> Option<ActiveRecording> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let result = state.recording.recordings.remove(&id);
 
@@ -60,14 +60,14 @@ impl HttpMockStateManager {
     }
 
     pub(crate) fn delete_all_recordings(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         state.recording.recordings.clear();
 
         tracing::debug!("Deleted all recordings");
     }
 
     pub(crate) fn export_recording(&self, id: usize) -> Result<Option<Bytes>, Error> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
 
         if let Some(rec) = state.recording.recordings.get(&id) {
             return Ok(Some(
@@ -111,7 +111,7 @@ impl HttpMockStateManager {
         req: &HttpMockRequest,
         res: IntoResponse,
     ) -> Result<(), Error> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
 
         let recording_ids: Vec<usize> = state
             .recording
