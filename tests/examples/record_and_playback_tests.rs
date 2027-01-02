@@ -91,6 +91,40 @@ fn record_only_listed_response_headers_test() {
     assert!(!response.headers().contains_key("set-cookie"));
 }
 
+#[cfg(feature = "record")]
+#[test]
+fn record_non_ascii_response_header_test() {
+    let target_server = MockServer::start();
+    target_server.mock(|when, then| {
+        when.any_request();
+        then.status(200).header("x-name", "Jürgen");
+    });
+
+    let recording_server = MockServer::start();
+    recording_server.forward_to(target_server.base_url(), |rule| {
+        rule.filter(|when| {
+            when.any_request();
+        });
+    });
+    let recording = recording_server.record(|rule| {
+        rule.filter(|when| {
+            when.any_request();
+        });
+    });
+
+    let client = Client::new();
+    let response = client.get(recording_server.url("/hello")).send().unwrap();
+    assert_eq!(response.status(), 200);
+
+    let target_path = recording.save("non_ascii_response_header").unwrap();
+
+    let playback_server = MockServer::start();
+    playback_server.playback(target_path);
+
+    let response = client.get(playback_server.url("/hello")).send().unwrap();
+    assert_eq!(response.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
+}
+
 #[ignore = "hits the live https://httpmock.rs; run with `cargo test -- --ignored`"]
 // @example-start: record-proxy-website
 #[cfg(all(feature = "proxy", feature = "https", feature = "record"))]
