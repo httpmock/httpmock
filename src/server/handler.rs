@@ -613,6 +613,36 @@ mod tests {
         assert_eq!(finished.into_response().status(), 200);
     }
 
+    fn management_status(handler: &Handler, method: &str, path: &str, body: impl Into<Bytes>) -> u16 {
+        let req = request(method, &format!("http://localhost/__httpmock__/{path}")).map(|_| body.into());
+        let Action::Respond(finished) = handler.handle(req).unwrap() else {
+            panic!("expected a management response");
+        };
+        finished.into_response().status().as_u16()
+    }
+
+    #[test]
+    fn mocks_are_not_found_once_deleted() {
+        let handler = handler();
+        let id = handler.state.add_mock(mock("/hello", 200, None)).unwrap().id;
+        let path = format!("mocks/{id}");
+
+        assert_eq!(management_status(&handler, "GET", &path, ""), 200);
+        assert_eq!(management_status(&handler, "DELETE", &path, ""), 204);
+        assert_eq!(management_status(&handler, "GET", &path, ""), 404);
+        assert_eq!(management_status(&handler, "DELETE", &path, ""), 404);
+    }
+
+    #[test]
+    fn verify_finds_the_closest_request_if_there_is_one() {
+        let handler = handler();
+        let requirements = serde_json::to_vec(&mock("/other", 200, None).request).unwrap();
+
+        assert_eq!(management_status(&handler, "POST", "verify", requirements.clone()), 404);
+        handler.handle(request("GET", "http://localhost/hello")).unwrap();
+        assert_eq!(management_status(&handler, "POST", "verify", requirements), 200);
+    }
+
     #[test]
     fn management_path_with_other_method_falls_through_to_mocks() {
         let (_, response) = expect_mock_reply(
@@ -742,6 +772,25 @@ mod tests {
             assert!(proxied);
             assert_eq!(upstream.uri(), "http://origin.test/path");
             assert_eq!(upstream.headers()["x-added"], "1");
+        }
+
+        #[test]
+        fn rules_are_not_found_once_deleted() {
+            let handler = handler();
+            let forwarding = ForwardingRuleConfig {
+                target_base_url: "http://upstream.test".to_string(),
+                ..Default::default()
+            };
+            let forwarding_id = handler.state.create_forwarding_rule(forwarding).unwrap().id;
+            let proxy_id = handler.state.create_proxy_rule(ProxyRuleConfig::default()).unwrap().id;
+
+            for path in [
+                format!("forwarding_rules/{forwarding_id}"),
+                format!("proxy_rules/{proxy_id}"),
+            ] {
+                assert_eq!(management_status(&handler, "DELETE", &path, ""), 204);
+                assert_eq!(management_status(&handler, "DELETE", &path, ""), 404);
+            }
         }
 
         #[test]
@@ -913,6 +962,23 @@ mod tests {
             let yaml = std::str::from_utf8(&yaml).unwrap();
             assert!(yaml.contains("text/plain"), "{yaml}");
             assert!(!yaml.contains("set-cookie"), "{yaml}");
+        }
+
+        #[test]
+        fn recordings_are_not_found_once_deleted() {
+            let handler = handler();
+            let recording = handler.state.create_recording(RecordingRuleConfig {
+                request_requirements: RequestRequirements::default(),
+                record_headers: Vec::new(),
+                record_response_delays: false,
+                record_response_headers: Vec::new(),
+            });
+            let path = format!("recordings/{}", recording.id);
+
+            assert_eq!(management_status(&handler, "GET", &path, ""), 200);
+            assert_eq!(management_status(&handler, "DELETE", &path, ""), 204);
+            assert_eq!(management_status(&handler, "GET", &path, ""), 404);
+            assert_eq!(management_status(&handler, "DELETE", &path, ""), 404);
         }
 
         #[test]
