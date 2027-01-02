@@ -22,8 +22,6 @@ pub enum Error {
     StaticMockConversion(String),
     #[error("Cannot convert request to/from internal structure: {0}")]
     RequestConversion(String),
-    #[error("Response conversion error: {0}")]
-    ResponseConversion(String),
 }
 
 /// A general abstraction of an HTTP request of `httpmock`.
@@ -381,107 +379,50 @@ impl From<&HttpMockRequest> for http::Request<()> {
     }
 }
 
-/// A general abstraction of an HTTP response for all handlers.
-#[derive(Serialize, Deserialize, Clone)]
-pub struct HttpMockResponse {
-    pub status: Option<u16>,
-    pub headers: Option<Vec<(String, String)>>,
-    #[serde(default, with = "opt_vector_serde_base64")]
-    pub body: Option<HttpMockBytes>,
-}
+/// A complete response returned by a dynamic responder.
+#[derive(Debug, Clone)]
+pub struct HttpMockResponse(http::Response<HttpMockBytes>);
 
 impl HttpMockResponse {
+    /// Creates a response builder with status 200, no headers, and an empty body.
     pub fn builder() -> HttpMockResponseBuilder {
-        HttpMockResponseBuilder::new()
+        HttpMockResponseBuilder::default()
+    }
+
+    /// Returns the response status.
+    pub fn status(&self) -> http::StatusCode {
+        self.0.status()
+    }
+
+    /// Returns the response headers.
+    pub fn headers(&self) -> &http::HeaderMap {
+        self.0.headers()
+    }
+
+    /// Returns the response body.
+    pub fn body(&self) -> &[u8] {
+        self.0.body().as_ref()
     }
 
     /// Converts this response to an HTTP response with a byte body.
-    ///
-    /// # Errors
-    /// Returns an error if the status is missing or invalid, or a header is invalid.
     ///
     /// # Example
     /// ```
     /// use httpmock::HttpMockResponse;
     ///
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let response = HttpMockResponse::builder().status(200).body("hello").build();
-    /// let http_response = response.to_http_response()?;
+    /// let http_response = response.to_http_response();
     /// assert_eq!(http_response.status(), 200);
     /// assert_eq!(http_response.body().as_ref(), b"hello");
-    /// # Ok(())
-    /// # }
     /// ```
-    pub fn to_http_response(&self) -> Result<http::Response<Bytes>, Error> {
-        http::Response::<Bytes>::try_from(self)
+    pub fn to_http_response(&self) -> http::Response<Bytes> {
+        self.clone().into()
     }
 }
 
-/// Converts an `HttpMockResponse` into a real `http::Response<Bytes>`.
-impl TryFrom<HttpMockResponse> for http::Response<Bytes> {
-    type Error = Error;
-
-    fn try_from(res: HttpMockResponse) -> Result<Self, Self::Error> {
-        (&res).try_into() // reuse the by-ref impl
-    }
-}
-
-impl TryFrom<&HttpMockResponse> for http::Response<Bytes> {
-    type Error = Error;
-
-    fn try_from(res: &HttpMockResponse) -> Result<Self, Self::Error> {
-        let raw_status = res
-            .status
-            .ok_or_else(|| Error::ResponseConversion("missing status".into()))?;
-
-        let status = http::StatusCode::from_u16(raw_status)
-            .map_err(|_| Error::ResponseConversion(format!("invalid status: {raw_status}")))?;
-
-        let mut builder = http::Response::builder().status(status);
-
-        if let Some(headers) = &res.headers {
-            for (name, value) in headers {
-                let header_name = http::header::HeaderName::try_from(name.clone())
-                    .map_err(|_| Error::ResponseConversion(format!("invalid header name: {name}")))?;
-
-                let header_value = http::header::HeaderValue::from_bytes(value.as_bytes())
-                    .map_err(|_| Error::ResponseConversion(format!("invalid header value for '{name}': {value}")))?;
-
-                builder = builder.header(header_name, header_value);
-            }
-        }
-
-        let body = res.body.as_ref().map_or(Bytes::new(), |b| b.0.clone());
-
-        builder
-            .body(body)
-            .map_err(|e| Error::ResponseConversion(format!("http build error: {e}")))
-    }
-}
-
-impl<B> TryFrom<&http::Response<B>> for HttpMockResponse
-where
-    B: Clone + Into<HttpMockBytes>,
-{
-    type Error = Error;
-
-    fn try_from(resp: &http::Response<B>) -> Result<Self, Self::Error> {
-        // headers -> Vec<(String, String)> (UTF-8 strict)
-        let mut headers = Vec::with_capacity(resp.headers().len());
-        for (name, value) in resp.headers() {
-            let name = name.as_str().to_string();
-            let val = std::str::from_utf8(value.as_bytes())
-                .map_err(|_| Error::ResponseConversion(format!("non-utf8 header value for '{name}'")))?;
-            headers.push((name, val.to_string()));
-        }
-
-        let body = resp.body().clone().into();
-
-        Ok(HttpMockResponse {
-            status: Some(resp.status().as_u16()),
-            headers: Some(headers),
-            body: Some(body),
-        })
+impl From<HttpMockResponse> for http::Response<Bytes> {
+    fn from(response: HttpMockResponse) -> Self {
+        response.0.map(Into::into)
     }
 }
 
@@ -489,26 +430,27 @@ impl<B> From<http::Response<B>> for HttpMockResponse
 where
     B: Into<HttpMockBytes>,
 {
-    fn from(resp: http::Response<B>) -> Self {
-        let (parts, body) = resp.into_parts();
-        let headers = parts
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_string(),
-                    std::str::from_utf8(value.as_bytes())
-                        .unwrap_or_else(|_| panic!("non-UTF-8 value for response header '{name}'"))
-                        .to_string(),
-                )
-            })
-            .collect();
+    fn from(response: http::Response<B>) -> Self {
+        Self(response.map(Into::into))
+    }
+}
 
-        Self {
-            status: Some(parts.status.as_u16()),
-            headers: Some(headers),
-            body: Some(body.into()),
-        }
+impl From<&HttpMockResponse> for http::Response<Bytes> {
+    fn from(response: &HttpMockResponse) -> Self {
+        response.clone().into()
+    }
+}
+
+impl<B> From<&http::Response<B>> for HttpMockResponse
+where
+    B: Clone + Into<HttpMockBytes>,
+{
+    fn from(response: &http::Response<B>) -> Self {
+        let mut copy = http::Response::new(response.body().clone().into());
+        *copy.status_mut() = response.status();
+        *copy.version_mut() = response.version();
+        *copy.headers_mut() = response.headers().clone();
+        Self(copy)
     }
 }
 
@@ -534,7 +476,7 @@ mod http_body_conversion_tests {
         let response: HttpMockResponse = response.into();
 
         assert_eq!(request.body().as_ref(), b"request");
-        assert_eq!(response.body.as_ref().unwrap().as_ref(), b"response");
+        assert_eq!(response.body(), b"response");
     }
 
     #[test]
@@ -544,10 +486,10 @@ mod http_body_conversion_tests {
         let request = HttpMockRequest::try_from(&request).unwrap();
 
         let response = http::Response::new(Vec::from(b"response"));
-        let response = HttpMockResponse::try_from(&response).unwrap();
+        let response = HttpMockResponse::from(&response);
 
         assert_eq!(request.body().as_ref(), b"request");
-        assert_eq!(response.body.as_ref().unwrap().as_ref(), b"response");
+        assert_eq!(response.body(), b"response");
     }
 
     #[test]
@@ -589,8 +531,8 @@ mod http_body_conversion_tests {
             .body(())
             .unwrap();
 
-        for mock_response in [HttpMockResponse::try_from(&response).unwrap(), response.into()] {
-            let response = http::Response::<Bytes>::try_from(mock_response).unwrap();
+        for mock_response in [HttpMockResponse::from(&response), response.into()] {
+            let response = http::Response::<Bytes>::from(mock_response);
             assert_eq!(response.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
         }
     }
@@ -599,7 +541,7 @@ mod http_body_conversion_tests {
     fn unit_is_an_empty_http_body() {
         let response: HttpMockResponse = http::Response::new(()).into();
 
-        assert!(response.body.unwrap().is_empty());
+        assert!(response.body().is_empty());
     }
 }
 
@@ -634,72 +576,225 @@ mod host_tests {
     }
 }
 
-#[derive(Default, Debug, Clone)]
-pub struct HttpMockResponseBuilder {
-    status: Option<u16>,
-    headers: Vec<(String, String)>,
-    body: Option<HttpMockBytes>,
+#[cfg(test)]
+mod http_response_tests {
+    use super::*;
+
+    #[test]
+    fn builder_produces_a_complete_response_by_default() {
+        let response = HttpMockResponse::builder().build();
+
+        assert_eq!(response.status(), http::StatusCode::OK);
+        assert!(response.headers().is_empty());
+        assert!(response.body().is_empty());
+    }
+
+    #[test]
+    fn builder_appends_and_replaces_typed_headers() {
+        let response = HttpMockResponse::builder()
+            .header(
+                http::HeaderName::from_static("x-repeated"),
+                http::HeaderValue::from_static("one"),
+            )
+            .header(
+                http::HeaderName::from_static("x-repeated"),
+                http::HeaderValue::from_static("two"),
+            )
+            .build();
+        assert_eq!(response.headers().get_all("x-repeated").iter().count(), 2);
+
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-replacement", http::HeaderValue::from_static("value"));
+        let response = HttpMockResponse::builder().headers(&headers).build();
+        assert_eq!(response.headers(), &headers);
+    }
+
+    #[test]
+    fn builder_accepts_08_arguments() {
+        let response = HttpMockResponse::builder()
+            .status(201)
+            .header("x-single", "one")
+            .body("ignored")
+            .no_body()
+            .build();
+        assert_eq!(response.status(), http::StatusCode::CREATED);
+        assert_eq!(response.headers()["x-single"], "one");
+        assert!(response.body().is_empty());
+
+        let response = HttpMockResponseBuilder::new()
+            .headers(vec![
+                ("x-a".to_string(), "1".to_string()),
+                ("x-b".to_string(), "2".to_string()),
+            ])
+            .build();
+        assert_eq!(response.headers().len(), 2);
+
+        let borrowed: http::Response<Bytes> = (&response).into();
+        assert_eq!(borrowed.headers()["x-b"], "2");
+        assert_eq!(response.to_http_response().headers()["x-a"], "1");
+        let source = http::Response::new(Bytes::from_static(b"body"));
+        assert_eq!(HttpMockResponse::from(&source).body(), b"body");
+    }
+
+    #[test]
+    fn builder_accepts_non_ascii_header_values() {
+        let response = HttpMockResponse::builder()
+            .header("x-name", "Jürgen")
+            .header("x-binary", [0x80])
+            .build();
+        assert_eq!(response.headers()["x-name"].as_bytes(), "Jürgen".as_bytes());
+        assert_eq!(response.headers()["x-binary"].as_bytes(), [0x80]);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid response header value")]
+    fn builder_panics_on_invalid_header_value() {
+        drop(HttpMockResponse::builder().header("x-name", "a\nb"));
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid response status")]
+    fn builder_panics_on_invalid_status() {
+        drop(HttpMockResponse::builder().status(1000));
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid response header name")]
+    fn builder_panics_on_invalid_header_name() {
+        drop(HttpMockResponse::builder().header("bad header", "value"));
+    }
+
+    #[test]
+    fn unit_body_produces_an_empty_response() {
+        let response: HttpMockResponse = http::Response::new(()).into();
+
+        assert!(response.body().is_empty());
+    }
+
+    #[test]
+    fn typed_response_conversion_preserves_parts() {
+        #[derive(Clone, Debug, PartialEq)]
+        struct Extension(&'static str);
+
+        let mut response = http::Response::builder()
+            .status(http::StatusCode::CREATED)
+            .version(http::Version::HTTP_2)
+            .body(Bytes::from_static(b"response"))
+            .unwrap();
+        response
+            .headers_mut()
+            .insert("x-binary", http::HeaderValue::from_bytes(&[0x80]).unwrap());
+        response.extensions_mut().insert(Extension("preserved"));
+
+        let response: HttpMockResponse = response.into();
+        let response: http::Response<Bytes> = response.into();
+
+        assert_eq!(response.status(), http::StatusCode::CREATED);
+        assert_eq!(response.version(), http::Version::HTTP_2);
+        assert_eq!(response.headers()["x-binary"].as_bytes(), &[0x80]);
+        assert_eq!(response.body(), &Bytes::from_static(b"response"));
+        assert_eq!(response.extensions().get::<Extension>(), Some(&Extension("preserved")));
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HttpMockResponseBuilder(http::Response<HttpMockBytes>);
+
+impl Default for HttpMockResponseBuilder {
+    fn default() -> Self {
+        Self(http::Response::new(Bytes::new().into()))
+    }
 }
 
 impl HttpMockResponseBuilder {
+    /// Creates a builder with status 200, no headers, and an empty body.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Set an HTTP status (e.g., 200, 404).
-    pub fn status(mut self, status: u16) -> Self {
-        self.status = Some(status);
-        self
-    }
-
-    /// Add a single header (appends; duplicates are allowed).
-    pub fn header<K, V>(mut self, key: K, val: V) -> Self
+    /// Sets the HTTP status from a `StatusCode` or a `u16` such as 200 or 404.
+    ///
+    /// # Panics
+    /// Panics if `status` is not a valid status code.
+    #[track_caller]
+    pub fn status<S>(mut self, status: S) -> Self
     where
-        K: Into<String>,
-        V: Into<String>,
+        S: TryInto<http::StatusCode>,
+        S::Error: Debug,
     {
-        self.headers.push((key.into(), val.into()));
+        *self.0.status_mut() = status.try_into().expect("invalid response status");
         self
     }
 
-    /// Replace all headers at once.
+    /// Appends a header. Existing values with the same name are preserved.
+    ///
+    /// # Panics
+    /// Panics if `name` or `value` is not a valid header name or value.
+    #[track_caller]
+    pub fn header<K, V>(mut self, name: K, value: V) -> Self
+    where
+        K: TryInto<http::HeaderName>,
+        K::Error: Debug,
+        V: AsRef<[u8]>,
+    {
+        let (name, value) = response_header(name, value);
+        self.0.headers_mut().append(name, value);
+        self
+    }
+
+    /// Replaces all response headers.
+    ///
+    /// # Panics
+    /// Panics if a name or value is not a valid header name or value.
+    #[track_caller]
     pub fn headers<I, K, V>(mut self, headers: I) -> Self
     where
         I: IntoIterator<Item = (K, V)>,
-        K: Into<String>,
-        V: Into<String>,
+        K: TryInto<http::HeaderName>,
+        K::Error: Debug,
+        V: AsRef<[u8]>,
     {
-        self.headers = headers.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let mut header_map = http::HeaderMap::new();
+        for (name, value) in headers {
+            let (name, value) = response_header(name, value);
+            header_map.append(name, value);
+        }
+        *self.0.headers_mut() = header_map;
         self
     }
 
-    /// Set a body from anything convertible into `HttpMockBytes`.
+    /// Sets the response body.
     pub fn body<B>(mut self, body: B) -> Self
     where
         B: Into<HttpMockBytes>,
     {
-        self.body = Some(body.into());
+        *self.0.body_mut() = body.into();
         self
     }
 
-    /// Explicitly clear the body.
+    /// Clears the body.
     pub fn no_body(mut self) -> Self {
-        self.body = None;
+        *self.0.body_mut() = Bytes::new().into();
         self
     }
 
-    /// Finalize into `HttpMockResponse`.
+    /// Builds the response.
     pub fn build(self) -> HttpMockResponse {
-        HttpMockResponse {
-            status: self.status,
-            headers: if self.headers.is_empty() {
-                None
-            } else {
-                Some(self.headers)
-            },
-            body: self.body,
-        }
+        HttpMockResponse(self.0)
     }
+}
+
+#[track_caller]
+fn response_header<K, V>(name: K, value: V) -> (http::HeaderName, http::HeaderValue)
+where
+    K: TryInto<http::HeaderName>,
+    K::Error: Debug,
+    V: AsRef<[u8]>,
+{
+    (
+        name.try_into().expect("invalid response header name"),
+        http::HeaderValue::from_bytes(value.as_ref()).expect("invalid response header value"),
+    )
 }
 
 /// A general abstraction of an HTTP response for all handlers.

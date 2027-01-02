@@ -33,15 +33,12 @@ use thiserror::Error;
 #[cfg(feature = "record")]
 use crate::common::data::RecordingRuleConfig;
 use crate::{
-    common::{
-        data,
-        data::{Error as DataError, ErrorResponse, MockDefinition, RequestRequirements, UpToNTimesConfig},
-    },
+    common::data::{Error as DataError, ErrorResponse, MockDefinition, RequestRequirements, UpToNTimesConfig},
     prelude::HttpMockRequest,
     server::{
         handler::Error::{
             InvalidParamFormat, MissingParam, RequestBodyDeserialization, RequestConversion, ResponseBodyConstruction,
-            ResponseBodySerialization, ResponseDataConversion,
+            ResponseBodySerialization,
         },
         state,
         state::MockResponse,
@@ -64,8 +61,6 @@ pub enum Error {
     ResponseBodySerialization(#[source] serde_json::Error),
     #[error("cannot construct response: {0}")]
     ResponseBodyConstruction(#[source] http::Error),
-    #[error("cannot convert response body: {0}")]
-    ResponseDataConversion(#[source] data::Error),
     #[error("expected URL parameters not found")]
     MissingParam,
     #[error("URL parameter format is invalid: {0}")]
@@ -398,7 +393,7 @@ impl Handler {
 
         let response = match mock.response {
             MockResponse::Fixed(response) => response,
-            MockResponse::Dynamic(respond_with) => respond_with(req).try_into().map_err(ResponseDataConversion)?,
+            MockResponse::Dynamic(respond_with) => respond_with(req).into(),
         };
 
         Ok(Reply::Mock {
