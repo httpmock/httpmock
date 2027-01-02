@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
 
@@ -310,25 +308,10 @@ impl<KC: ValueComparator, VC: ValueComparator> MultiValueCountMatcher<KC, VC> {
         req_values: &[(KC::Request, Option<VC::Request>)],
         mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
     ) -> Vec<&'a ExpectedCount<'a, KC::Mock, VC::Mock>> {
-        let matched_idx = self.find_matched_indices(req_values, mock_values);
-        self.filter_unmatched_indices(mock_values, &matched_idx)
-    }
-
-    fn find_matched_indices<'a>(
-        &self,
-        req_values: &[(KC::Request, Option<VC::Request>)],
-        mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
-    ) -> HashSet<usize> {
-        let mut matched_idx = HashSet::new();
-
-        for (idx, (ek, ev, count)) in mock_values.iter().enumerate() {
-            let matches = self.count_matching_req_values(req_values, *ek, *ev);
-            if matches == *count {
-                matched_idx.insert(idx);
-            }
-        }
-
-        matched_idx
+        mock_values
+            .iter()
+            .filter(|(ek, ev, count)| self.count_matching_req_values(req_values, *ek, *ev) != *count)
+            .collect()
     }
 
     fn count_matching_req_values(
@@ -354,19 +337,6 @@ impl<KC: ValueComparator, VC: ValueComparator> MultiValueCountMatcher<KC, VC> {
                 key_matches && value_matches
             })
             .count()
-    }
-
-    fn filter_unmatched_indices<'a>(
-        &self,
-        mock_values: &'a [ExpectedCount<'a, KC::Mock, VC::Mock>],
-        matched_idx: &HashSet<usize>,
-    ) -> Vec<&'a ExpectedCount<'a, KC::Mock, VC::Mock>> {
-        mock_values
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !matched_idx.contains(i))
-            .map(|(_, item)| item)
-            .collect()
     }
 }
 
