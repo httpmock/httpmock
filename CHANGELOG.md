@@ -11,6 +11,9 @@
 - A panic in an `is_true` or `is_false` matcher no longer breaks the mock server for all later
   requests and for the next test that gets the same server from the pool.
 
+- Responses to `HEAD` requests and responses with status 204 or 304 no longer have a body over
+  HTTP/2. Clients failed on the `HEAD` responses.
+
 ## Version 0.9.2
 
 ### Changes
