@@ -30,7 +30,7 @@ use crate::api::{output, server::MockServer};
 ///
 /// // Act by sending a request and verifying the mock's hit count
 /// let response1 = get(&server.url("/test")).unwrap();
-/// assert_eq!(mock.hits(), 1); // Verify the mock was triggered
+/// assert_eq!(mock.calls(), 1); // Verify the mock was triggered
 ///
 /// // Remove the mock and test the server's response to the same path again
 /// mock.delete();
@@ -82,8 +82,8 @@ impl<'a> Mock<'a> {
     /// request conditions for this mock. This method is useful for confirming that a particular
     /// operation interacts with the server as expected in test scenarios.
     ///
-    /// **Attention**: To assert receipt of multiple requests, use [Mock::assert_hits](struct.Mock.html#method.assert_hits)
-    /// or [Mock::hits](struct.Mock.html#method.hits) methods instead.
+    /// **Attention**: To assert receipt of multiple requests, use [Mock::assert_calls](struct.Mock.html#method.assert_calls)
+    /// or [Mock::calls](struct.Mock.html#method.calls) methods instead.
     ///
     /// # Example
     /// Demonstrates creating a mock to match a specific request path, sending a request to that path,
@@ -119,8 +119,8 @@ impl<'a> Mock<'a> {
     /// where operations against the mock server occur non-blockingly.
     ///
     /// **Attention**: To assert the receipt of multiple requests asynchronously, consider using
-    /// [Mock::assert_hits_async](struct.Mock.html#method.assert_hits_async) or
-    /// [Mock::hits_async](struct.Mock.html#method.hits_async).
+    /// [Mock::assert_calls_async](struct.Mock.html#method.assert_calls_async) or
+    /// [Mock::calls_async](struct.Mock.html#method.calls_async).
     ///
     /// # Example
     /// Demonstrates setting up an asynchronous mock, sending a request, and verifying that exactly
@@ -182,45 +182,6 @@ impl<'a> Mock<'a> {
     /// get(&server.url("/hits")).unwrap();
     ///
     /// // Assert: Check that the server received exactly two requests that matched the mock
-    /// mock.assert_hits(2);
-    /// ```
-    ///
-    /// # Panics
-    /// This method will panic if the actual number of hits differs from the specified `hits`, or if
-    /// there are issues with the mock server's availability.
-    #[deprecated(since = "0.8.0", note = "please use `assert_calls` instead")]
-    pub fn assert_hits(&self, hits: usize) {
-        self.assert_calls(hits)
-    }
-
-    /// Verifies that the mock server received the specified number of HTTP requests matching all
-    /// the request conditions defined for this mock.
-    ///
-    /// This method is useful for confirming that a series of operations interact with the server as expected
-    /// within test scenarios, especially when specific interaction counts are significant.
-    ///
-    /// **Attention**: Use [Mock::assert](struct.Mock.html#method.assert) for the common case of asserting exactly one hit.
-    ///
-    /// # Example
-    /// Demonstrates creating a mock, sending multiple requests, and verifying the number of received requests
-    /// matches expectations.
-    ///
-    /// ```rust
-    /// use httpmock::prelude::*;
-    /// use reqwest::blocking::get;
-    ///
-    /// // Arrange: Start a mock server and configure a mock
-    /// let server = MockServer::start();
-    /// let mut mock = server.mock(|when, then| {
-    ///     when.path("/hits");
-    ///     then.status(200);
-    /// });
-    ///
-    /// // Act: Send multiple requests to the configured path
-    /// get(&server.url("/hits")).unwrap();
-    /// get(&server.url("/hits")).unwrap();
-    ///
-    /// // Assert: Check that the server received exactly two requests that matched the mock
     /// mock.assert_calls(2);
     /// ```
     ///
@@ -229,50 +190,6 @@ impl<'a> Mock<'a> {
     /// there are issues with the mock server's availability.
     pub fn assert_calls(&self, count: usize) {
         self.assert_calls_async(count).block_on()
-    }
-
-    /// Asynchronously verifies that the mock server received the specified number of HTTP requests
-    /// matching all defined request conditions for this mock.
-    ///
-    /// This method supports asynchronous testing environments, enabling non-blocking verification
-    /// of multiple interactions with the mock server. It's particularly useful when exact counts
-    /// of interactions are critical for test assertions.
-    ///
-    /// **Attention**: For asserting exactly one request asynchronously, use
-    /// [Mock::assert_async](struct.Mock.html#method.assert_async) for simpler syntax.
-    ///
-    /// # Example
-    /// Demonstrates setting up an asynchronous mock, sending multiple requests, and verifying the
-    /// number of requests received matches expectations.
-    ///
-    /// ```rust
-    /// use httpmock::prelude::*;
-    /// use reqwest::get;
-    ///
-    /// let rt = tokio::runtime::Runtime::new().unwrap();
-    /// rt.block_on(async {
-    ///     // Arrange: Start a mock server asynchronously and set up a mock
-    ///     let server = MockServer::start_async().await;
-    ///     let mut mock = server.mock_async(|when, then| {
-    ///         when.path("/hits");
-    ///         then.status(200);
-    ///     }).await;
-    ///
-    ///     // Act: Send multiple asynchronous requests to the configured path
-    ///     get(&server.url("/hits")).await.unwrap();
-    ///     get(&server.url("/hits")).await.unwrap();
-    ///
-    ///     // Assert: Check that the server received exactly two requests that matched the mock
-    ///     mock.assert_hits_async(2).await;
-    /// });
-    /// ```
-    ///
-    /// # Panics
-    /// This method will panic if the actual number of hits differs from the specified `hits`, or if
-    /// there are issues with the mock server's availability.
-    #[deprecated(since = "0.8.0", note = "please use `assert_calls_async` instead")]
-    pub async fn assert_hits_async(&self, hits: usize) {
-        self.assert_calls_async(hits).await
     }
 
     /// Asynchronously verifies that the mock server received the specified number of HTTP requests
@@ -380,40 +297,6 @@ impl<'a> Mock<'a> {
     /// get(&server.url("/hits")).unwrap();
     ///
     /// // Assert: Verify the mock was called once
-    /// assert_eq!(1, mock.hits());
-    /// ```
-    ///
-    /// # Panics
-    /// This method will panic if there are issues accessing the mock server or retrieving the hit count.
-    #[deprecated(since = "0.8.0", note = "please use `calls` instead")]
-    pub fn hits(&self) -> usize {
-        self.calls()
-    }
-
-    /// Returns the number of times the specified mock has been triggered on the mock server.
-    ///
-    /// This method is useful for verifying that a mock has been invoked the expected number of times,
-    /// allowing for precise control and assertion of interactions within test scenarios.
-    ///
-    /// # Example
-    /// Demonstrates setting up a mock, sending a request, and then verifying that the mock
-    /// was triggered exactly once.
-    ///
-    /// ```rust
-    /// use httpmock::prelude::*;
-    /// use reqwest::blocking::get;
-    ///
-    /// // Arrange: Start a mock server and create a mock
-    /// let server = MockServer::start();
-    /// let mut mock = server.mock(|when, then| {
-    ///     when.path("/hits");
-    ///     then.status(200);
-    /// });
-    ///
-    /// // Act: Send a request to the mock path
-    /// get(&server.url("/hits")).unwrap();
-    ///
-    /// // Assert: Verify the mock was called once
     /// assert_eq!(1, mock.calls());
     /// ```
     ///
@@ -421,46 +304,6 @@ impl<'a> Mock<'a> {
     /// This method will panic if there are issues accessing the mock server or retrieving the hit count.
     pub fn calls(&self) -> usize {
         self.calls_async().block_on()
-    }
-
-    /// Asynchronously returns the number of times the specified mock has been triggered on the mock server.
-    ///
-    /// This method is particularly useful in asynchronous test setups where non-blocking verifications
-    /// are needed to confirm that a mock has been invoked the expected number of times. It ensures test
-    /// assertions align with asynchronous operations.
-    ///
-    /// # Example
-    /// Demonstrates setting up an asynchronous mock, sending a request, and then verifying the number
-    /// of times the mock was triggered.
-    ///
-    /// ```rust
-    /// use httpmock::prelude::*;
-    /// use reqwest::get;
-    ///
-    /// let rt = tokio::runtime::Runtime::new().unwrap();
-    /// rt.block_on(async {
-    ///     // Arrange: Start an asynchronous mock server and create a mock
-    ///     let server = MockServer::start_async().await;
-    ///     let mut mock = server
-    ///         .mock_async(|when, then| {
-    ///             when.path("/hits");
-    ///             then.status(200);
-    ///         })
-    ///         .await;
-    ///
-    ///     // Act: Send an asynchronous request to the mock path
-    ///     get(&server.url("/hits")).await.unwrap();
-    ///
-    ///     // Assert: Verify the mock was called once
-    ///     assert_eq!(1, mock.hits_async().await);
-    /// });
-    /// ```
-    ///
-    /// # Panics
-    /// This method will panic if there are issues accessing the mock server or retrieving the hit count asynchronously.
-    #[deprecated(since = "0.8.0", note = "please use `calls_async` instead")]
-    pub async fn hits_async(&self) -> usize {
-        self.calls_async().await
     }
 
     /// Asynchronously returns the number of times the specified mock has been triggered on the mock server.
@@ -530,7 +373,7 @@ impl<'a> Mock<'a> {
     ///
     /// // Act: Send a request to the mock and verify its behavior
     /// let response1 = get(&server.url("/test")).unwrap();
-    /// assert_eq!(mock.hits(), 1);  // Verify the mock was called once
+    /// assert_eq!(mock.calls(), 1);  // Verify the mock was called once
     ///
     /// // Delete the mock from the server
     /// mock.delete();
@@ -575,7 +418,7 @@ impl<'a> Mock<'a> {
     ///
     ///     // Act: Send a request to the mock path and verify the mock's hit count
     ///     let response1 = get(&server.url("/test")).await.unwrap();
-    ///     assert_eq!(mock.hits_async().await, 1);  // Verify the mock was called once
+    ///     assert_eq!(mock.calls_async().await, 1);  // Verify the mock was called once
     ///
     ///     // Delete the mock asynchronously from the server
     ///     mock.delete_async().await;

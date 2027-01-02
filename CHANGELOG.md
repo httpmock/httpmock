@@ -25,6 +25,11 @@
   a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
   header.
 
+- The methods deprecated since 0.8 were removed. Use `Mock::assert_calls` instead of
+  `Mock::assert_hits`, `Mock::calls` instead of `Mock::hits`, and `When::is_true` instead of
+  `When::matches`. The async variants were removed as well, use `assert_calls_async` and
+  `calls_async`.
+
 ## Version 0.9.2
 
 ### Changes
