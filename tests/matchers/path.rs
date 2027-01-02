@@ -98,6 +98,13 @@ fn path_suffix_not() {
     }
 }
 
+// A path that is shorter than the prefix or suffix can't have it.
+#[test]
+fn negated_prefix_and_suffix_match_shorter_path() {
+    run_test("prefix", |when| when.path_prefix_not("/long-prefix"), "/a", None);
+    run_test("suffix", |when| when.path_suffix_not("long-suffix"), "/a", None);
+}
+
 #[test]
 fn path_matches() {
     for (idx, data) in generate_data().attribute_matches.iter().enumerate() {

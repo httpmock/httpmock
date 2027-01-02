@@ -25,6 +25,11 @@
   a header value, as announced in 0.9.2. Quote it instead, for example `value: ""` for an empty
   header.
 
+### Changes
+
+- The `*_prefix_not` and `*_suffix_not` matchers now match a value that is shorter than the given
+  prefix or suffix. Such requests were rejected before, except by the body matchers.
+
 ## Version 0.9.2
 
 ### Changes

@@ -11,16 +11,10 @@ pub fn string_has_prefix(
     let result = match (mock_value, req_value) {
         (None, _) => return true,
         (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            if rv.len() < mv.len() {
-                return false;
-            }
-
-            match case_sensitive {
-                true => rv.starts_with(mv.as_str()),
-                false => rv.to_lowercase().starts_with(&mv.to_lowercase()),
-            }
-        }
+        (Some(mv), Some(rv)) => match case_sensitive {
+            true => rv.starts_with(mv.as_str()),
+            false => rv.to_lowercase().starts_with(&mv.to_lowercase()),
+        },
     };
 
     if negated { !result } else { result }
@@ -68,6 +62,7 @@ mod string_has_prefix_tests {
         let mock_value = "Hello World".to_string();
         let req_value = "Hello".to_string();
         assert!(!string_has_prefix(true, false, Some(&mock_value), Some(&req_value),));
+        assert!(string_has_prefix(true, true, Some(&mock_value), Some(&req_value),));
     }
 
     #[test]
@@ -245,16 +240,10 @@ pub fn string_has_suffix(
     let result = match (mock_value, req_value) {
         (None, _) => return true,
         (Some(_), None) => return negated,
-        (Some(mv), Some(rv)) => {
-            if rv.len() < mv.len() {
-                return false;
-            }
-
-            match case_sensitive {
-                true => rv.ends_with(mv.as_str()),
-                false => rv.to_lowercase().ends_with(&mv.to_lowercase()),
-            }
-        }
+        (Some(mv), Some(rv)) => match case_sensitive {
+            true => rv.ends_with(mv.as_str()),
+            false => rv.to_lowercase().ends_with(&mv.to_lowercase()),
+        },
     };
 
     if negated { !result } else { result }
@@ -296,6 +285,7 @@ mod string_has_suffix_tests {
         let mock_value = "hello world".to_string();
         let req_value = "world".to_string();
         assert!(!string_has_suffix(true, false, Some(&mock_value), Some(&req_value),));
+        assert!(string_has_suffix(true, true, Some(&mock_value), Some(&req_value),));
     }
 
     #[test]
