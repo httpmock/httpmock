@@ -17,8 +17,3 @@ Cargo.lock
 
 # LLVM coverage and profiling tool files
 *.profraw
-
-# Coverage report files
-cobertura.xml
-tarpaulin-report.html
-
